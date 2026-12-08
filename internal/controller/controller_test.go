@@ -1,7 +1,6 @@
 package controller
 
-// Use-case tests, told from the two sides the operator serves: the researcher
-// whose job waits on the prewarm gate, and the admin whose SSD tier it manages.
+// Use-case tests from the researcher's (gated job) and the admin's (SSD tier) side.
 
 import (
 	"context"
@@ -144,6 +143,21 @@ func (w *world) step() error {
 	return last
 }
 
+// reconcileVolume runs only the FlashVolume controller, as if the pin controller lagged behind.
+func (w *world) reconcileVolume(id string) error {
+	_, err := w.fvr.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: id}})
+	return err
+}
+
+func (w *world) pin(job string) *flashv1.VolumeFlashPin {
+	w.t.Helper()
+	var pin flashv1.VolumeFlashPin
+	if err := w.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: job}, &pin); err != nil {
+		w.t.Fatalf("get pin: %v", err)
+	}
+	return &pin
+}
+
 // settle lets the system run long enough for any migration to finish.
 func (w *world) settle() error {
 	var err error
@@ -180,9 +194,9 @@ func (w *world) volume(id string) *flashv1.FlashVolume {
 
 func (w *world) mountPhase(job string) string {
 	w.t.Helper()
-	var pin flashv1.VolumeFlashPin
-	if err := w.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: job}, &pin); err != nil || len(pin.Status.Mounts) == 0 {
-		w.t.Fatalf("pin %s has no mounts (err %v)", job, err)
+	pin := w.pin(job)
+	if len(pin.Status.Mounts) == 0 {
+		w.t.Fatalf("pin %s has no mounts", job)
 	}
 	return pin.Status.Mounts[0].Phase
 }
@@ -194,9 +208,7 @@ func reason(fv *flashv1.FlashVolume) string {
 	return ""
 }
 
-// ---------------------------------------------------------------------------
-// Researcher: "my job starts with its data already on SSD, and always starts"
-// ---------------------------------------------------------------------------
+// Researcher: my job starts with its data already on SSD, and it always starts.
 
 func TestJobStartsOnceItsVolumeIsOnSSD(t *testing.T) {
 	w := newWorld(t)
@@ -204,15 +216,19 @@ func TestJobStartsOnceItsVolumeIsOnSSD(t *testing.T) {
 	w.submitJob("job", "data")
 
 	_ = w.step()
-	if w.started("job") {
+	_ = w.step()
+	if w.started("job") || w.pin("job").Status.GateReleased {
 		t.Fatal("job must wait while its volume is still migrating")
+	}
+	if p := w.volume(volA).Status.MigrationProgress; p <= 0 || p >= 1 {
+		t.Fatalf("migration progress should be visible while warming, got %v", p)
 	}
 
 	_ = w.settle()
 	if !w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseResident {
 		t.Fatalf("volume should be SSD-resident, got %+v", w.volume(volA).Status)
 	}
-	if !w.started("job") {
+	if !w.started("job") || !w.pin("job").Status.GateReleased {
 		t.Fatal("job should start once its volume is on SSD")
 	}
 	var pod corev1.Pod
@@ -270,16 +286,30 @@ func TestJobIsNeverStranded(t *testing.T) {
 		}
 	})
 
+	t.Run("size cap disabled: a huge volume is warmed like any other", func(t *testing.T) {
+		w := newWorld(t)
+		w.pinr.Config.MaxVolumeBytes = 0
+		w.claim("huge", "quobyte", volA, "20Ti")
+		w.submitJob("job", "huge")
+		_ = w.settle()
+		if !w.started("job") || !w.onSSD(volA) {
+			t.Fatal("with the cap disabled the volume should be warmed")
+		}
+	})
+
 	t.Run("migration keeps failing", func(t *testing.T) {
 		w := newWorld(t)
+		w.qb.FailTasks = 100
 		w.claim("data", "quobyte", volA, "1Gi")
 		w.submitJob("job", "data")
-		for i := 0; i < 12; i++ {
-			w.qb.DropLabel(volA, "tier") // placement never sticks
+		for i := 0; i < 20; i++ {
 			_ = w.step()
+			if w.volume(volA).Status.Phase == flashv1.PhaseResident {
+				t.Fatal("a volume whose migration failed must never be reported as SSD-resident")
+			}
 		}
-		if got := reason(w.volume(volA)); got != "MigrationFailed" {
-			t.Fatalf("volume should report MigrationFailed, got %q", got)
+		if got := reason(w.volume(volA)); got != "MigrationFailed" || w.qb.CallCount("createTask") != 3 {
+			t.Fatalf("volume should report MigrationFailed after 3 attempts, got %q after %d", got, w.qb.CallCount("createTask"))
 		}
 		if !w.started("job") {
 			t.Fatal("job should start once the migration is given up, without waiting for the deadline")
@@ -316,9 +346,7 @@ func TestJobIsNeverStranded(t *testing.T) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Admin: "SSD is used exactly as long as jobs need it, and never by accident"
-// ---------------------------------------------------------------------------
+// Admin: SSD is used exactly as long as jobs need it, and never by accident.
 
 func TestVolumeStaysOnSSDWhileAnyJobUsesIt(t *testing.T) {
 	w := newWorld(t)
@@ -329,8 +357,10 @@ func TestVolumeStaysOnSSDWhileAnyJobUsesIt(t *testing.T) {
 
 	w.finishJob("job-1")
 	w.now = w.now.Add(48 * time.Hour) // far beyond the grace period
-	_ = w.settle()
-	if !w.onSSD(volA) || w.volume(volA).Status.PinCount != 1 {
+	if err := w.reconcileVolume(volA); err != nil {
+		t.Fatal(err)
+	}
+	if !w.onSSD(volA) || w.qb.CallCount("deleteLabels") != 0 || w.volume(volA).Status.PinCount != 1 {
 		t.Fatalf("volume must stay on SSD for the remaining job, got %+v", w.volume(volA).Status)
 	}
 }
@@ -344,13 +374,13 @@ func TestVolumeCoolsDownAfterTheGracePeriod(t *testing.T) {
 
 	w.now = w.now.Add(grace / 2)
 	_ = w.settle()
-	if !w.onSSD(volA) {
-		t.Fatal("volume should stay warm during the grace period")
+	if !w.onSSD(volA) || w.qb.CallCount("deleteLabels") != 0 || w.qb.CallCount("createTask") != 1 {
+		t.Fatal("volume should stay warm, untouched, during the grace period")
 	}
 
 	w.now = w.now.Add(grace)
 	_ = w.settle()
-	if w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseCold {
+	if fv := w.volume(volA); w.onSSD(volA) || fv.Status.Phase != flashv1.PhaseCold || fv.Status.Pinned {
 		t.Fatalf("volume should be taken off SSD after the grace period, got %+v", w.volume(volA).Status)
 	}
 }
@@ -368,8 +398,17 @@ func TestNextJobReusesAVolumeThatIsStillWarm(t *testing.T) {
 	if !w.started("second") {
 		t.Fatal("job should start immediately on a volume that is still warm")
 	}
-	if n := w.qb.CallCount("createTask"); n != 1 {
-		t.Fatalf("no second migration expected, got %d", n)
+	w.finishJob("second")
+
+	w.now = w.now.Add(grace * 3 / 4) // past the first job's grace, within the second's
+	_ = w.settle()
+	if !w.onSSD(volA) || w.qb.CallCount("createTask") != 1 || w.qb.CallCount("deleteLabels") != 0 {
+		t.Fatal("the second job should have renewed the grace period, without a second migration")
+	}
+	w.now = w.now.Add(grace)
+	_ = w.settle()
+	if w.onSSD(volA) {
+		t.Fatal("volume should cool once the renewed grace period is over")
 	}
 }
 
@@ -383,18 +422,23 @@ func TestNothingMovesToSSDWithoutAJobAskingForIt(t *testing.T) {
 		}
 	})
 
-	t.Run("pin that is not owned by a pod is ignored", func(t *testing.T) {
-		w := newWorld(t)
-		w.claim("data", "quobyte", volA, "1Gi")
-		w.create(&flashv1.VolumeFlashPin{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "forged"},
-			Spec:       flashv1.VolumeFlashPinSpec{ClaimNames: []string{"data"}},
+	for name, owners := range map[string][]metav1.OwnerReference{
+		"pin without an owner is ignored":              nil,
+		"pin owned by something long-lived is ignored": {{APIVersion: "v1", Kind: "ConfigMap", Name: "forever", UID: "uid"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.claim("data", "quobyte", volA, "1Gi")
+			w.create(&flashv1.VolumeFlashPin{
+				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "forged", OwnerReferences: owners},
+				Spec:       flashv1.VolumeFlashPinSpec{ClaimNames: []string{"data"}},
+			})
+			_ = w.settle()
+			if w.onSSD(volA) || w.volume(volA) != nil {
+				t.Fatal("only a pin that goes away with its pod may hold SSD capacity")
+			}
 		})
-		_ = w.settle()
-		if w.onSSD(volA) || w.volume(volA) != nil {
-			t.Fatal("a pin without a pod must not be able to hold SSD capacity")
-		}
-	})
+	}
 }
 
 func TestSSDPlacementIsRepaired(t *testing.T) {
@@ -409,6 +453,18 @@ func TestSSDPlacementIsRepaired(t *testing.T) {
 		_ = w.settle()
 		if !w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseResident || w.qb.CallCount("createTask") != 2 {
 			t.Fatalf("placement should be re-applied and re-enforced, got %+v", w.volume(volA).Status)
+		}
+	})
+
+	t.Run("migration task fails once", func(t *testing.T) {
+		w := newWorld(t)
+		w.qb.FailTasks = 1
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.settle()
+		_ = w.settle()
+		if w.volume(volA).Status.Phase != flashv1.PhaseResident || w.qb.CallCount("createTask") != 2 || !w.started("job") {
+			t.Fatalf("migration should be retried and complete, got %+v", w.volume(volA).Status)
 		}
 	})
 
@@ -461,16 +517,62 @@ func TestQuobyteOutageIsReportedAndRecoveredFrom(t *testing.T) {
 	}
 }
 
+func TestVolumeIsNotReportedOffSSDWhileQuobyteStillHasItThere(t *testing.T) {
+	warmThenFinish := func(t *testing.T) *world {
+		w := newWorld(t)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.settle()
+		w.finishJob("job")
+		w.qb.SetDown(true)
+		return w
+	}
+
+	t.Run("outage during cool-down", func(t *testing.T) {
+		w := warmThenFinish(t)
+		w.now = w.now.Add(2 * grace)
+		if err := w.settle(); err == nil {
+			t.Fatal("the failure should be returned so the cool-down is retried")
+		}
+		if fv := w.volume(volA); !fv.Status.Pinned || reason(fv) != "UnpinFailed" {
+			t.Fatalf("volume must still count as pinned and report UnpinFailed, got %+v", fv.Status)
+		}
+		w.qb.SetDown(false)
+		if err := w.settle(); err != nil || w.onSSD(volA) || w.volume(volA).Status.Pinned {
+			t.Fatalf("should cool once Quobyte is back (err %v)", err)
+		}
+	})
+
+	t.Run("outage while the FlashVolume is being deleted", func(t *testing.T) {
+		w := warmThenFinish(t)
+		if err := w.c.Delete(context.Background(), w.volume(volA)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.step(); err == nil || w.volume(volA) == nil {
+			t.Fatal("the FlashVolume must not go away while its volume is still on SSD")
+		}
+		w.qb.SetDown(false)
+		if err := w.step(); err != nil || w.onSSD(volA) || w.volume(volA) != nil {
+			t.Fatalf("delete should complete once Quobyte is back (err %v)", err)
+		}
+	})
+}
+
 func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	t.Setenv("FLASH_PLACEMENT_LABEL_VALUE", "nvme")
 	t.Setenv("FLASH_WARM_GRACE_SECONDS", "60")
+	t.Setenv("FLASH_MAX_VOLUME_BYTES", "0")
+	t.Setenv("FLASH_MAX_WARM_ATTEMPTS", "5")
 	cfg, err := ConfigFromEnv()
-	if err != nil || cfg.PlacementLabelValue != "nvme" || cfg.WarmGrace != time.Minute || cfg.GateDeadline != DefaultConfig().GateDeadline {
+	if err != nil || cfg.PlacementLabelValue != "nvme" || cfg.WarmGrace != time.Minute || cfg.MaxVolumeBytes != 0 ||
+		cfg.MaxWarmAttempts != 5 || cfg.GateDeadline != DefaultConfig().GateDeadline {
 		t.Fatalf("overrides should apply on top of defaults, got %+v (err %v)", cfg, err)
 	}
 
-	t.Setenv("FLASH_GATE_DEADLINE_SECONDS", "soon")
-	if _, err := ConfigFromEnv(); err == nil {
-		t.Fatal("an invalid value must stop the operator at startup instead of being ignored")
+	for _, bad := range []string{"soon", "-1"} {
+		t.Setenv("FLASH_GATE_DEADLINE_SECONDS", bad)
+		if _, err := ConfigFromEnv(); err == nil {
+			t.Fatalf("invalid value %q must stop the operator at startup instead of being ignored", bad)
+		}
 	}
 }

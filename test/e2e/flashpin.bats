@@ -79,6 +79,7 @@ EOF
   # Drop the demand first so the operator does not immediately recreate it.
   kubectl -n "$E2E_NS" delete pod del-pod --wait=true
   wait_for 60 gone -n "$E2E_NS" volumeflashpin del-pin
+  [ "$(fv_field "$vol" pinned)" = "true" ] && has_label "$vol" tier ssd # still pinned: only the finalizer can remove the label
   kubectl delete flashvolume "$vol" --wait=true --timeout=60s
   run has_label "$vol" tier ssd
   [ "$status" -ne 0 ]

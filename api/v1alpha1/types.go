@@ -15,7 +15,7 @@ const (
 	PhaseCold      FlashPhase = "Cold"      // not pinned
 )
 
-// Mount phases a pin reports for claims that are not backed by a FlashVolume.
+// Mount phases that end the wait for the gate without the volume being Resident.
 const (
 	MountNotPinned = "NotPinned"       // claim does not resolve to a Quobyte volume
 	MountTooLarge  = "TooLarge"        // volume exceeds the flash size cap

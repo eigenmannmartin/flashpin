@@ -1,10 +1,9 @@
-# e2e helpers. Override via env: QUOBYTE_URL, QUOBYTE_SVC, QUOBYTE_NAMESPACE, QUOBYTE_USER, QUOBYTE_PASSWORD, QUOBYTE_TENANT, E2E_NS, WARM_TIMEOUT.
+# e2e helpers. Override via env: QUOBYTE_URL, QUOBYTE_SVC, QUOBYTE_NAMESPACE, QUOBYTE_USER, QUOBYTE_PASSWORD, E2E_NS, WARM_TIMEOUT.
 
 : "${QUOBYTE_SVC:=quobyte-api}"
 : "${QUOBYTE_NAMESPACE:=quobyte}"
 : "${QUOBYTE_USER:=admin}"
 : "${QUOBYTE_PASSWORD:=quobyte}"
-: "${QUOBYTE_TENANT:=flashpin-e2e}"
 : "${E2E_NS:=flashpin-e2e}"
 : "${WARM_TIMEOUT:=300}"
 PREWARM_GATE="hpc.unisg.ch/prewarm"
@@ -37,13 +36,15 @@ wait_for() {
   done
 }
 
+# tenant_id: the cluster's (only) tenant; a free license does not allow creating more.
+tenant_id() {
+  qb getTenant '{}' | jq -er '[.. | objects | select(.tenant_id?)][0].tenant_id'
+}
+
 # create_volume <name>: creates a Quobyte volume, prints its uuid.
 create_volume() {
-  qb resolveTenantName "{\"tenant_name\":\"$QUOBYTE_TENANT\",\"tenant_id\":\"\"}" | jq -e '.result.tenant_id // empty' >/dev/null ||
-    qb setTenant "{\"tenant\":{\"name\":\"$QUOBYTE_TENANT\"}}" >&2
-  local out
-  out=$(qb createVolume "{\"name\":\"$1\",\"tenant_domain\":\"$QUOBYTE_TENANT\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
-  local id
+  local out id
+  out=$(qb createVolume "{\"name\":\"$1\",\"tenant_domain\":\"$(tenant_id)\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
   id=$(jq -r '.result.volume_uuid // empty' <<<"$out")
   [[ -n "$id" ]] || { echo "createVolume failed: $out" >&2; return 1; }
   echo "$id"
@@ -78,7 +79,7 @@ spec:
   claimRef: {namespace: $E2E_NS, name: $1}
   csi:
     driver: csi.quobyte.com
-    volumeHandle: "$QUOBYTE_TENANT|$2"
+    volumeHandle: "$(tenant_id)|$2"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

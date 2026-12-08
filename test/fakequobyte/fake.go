@@ -16,20 +16,23 @@ type label struct {
 	Value      string `json:"value"`
 }
 
+// The single tenant a free Quobyte license allows.
+const defaultTenant = "10000000-0000-0000-0000-000000000001"
+
 type task struct {
-	volumes []string
-	polls   int
+	polls int
+	fails bool
 }
 
 // Server reports a task as RUNNING for StepsToFinish polls, then FINISHED.
 type Server struct {
 	User, Password string
 	StepsToFinish  int
+	FailTasks      int // the next N tasks end FAILED
 
 	mu      sync.Mutex
 	labels  map[string]label // key: entity_id/name
 	tasks   map[string]*task
-	tenants map[string]string // name -> id
 	volumes map[string]string // name -> uuid
 	seq     int
 	calls   []string
@@ -38,7 +41,7 @@ type Server struct {
 
 func New() *Server {
 	return &Server{User: "admin", Password: "quobyte", StepsToFinish: 2,
-		labels: map[string]label{}, tasks: map[string]*task{}, tenants: map[string]string{}, volumes: map[string]string{}}
+		labels: map[string]label{}, tasks: map[string]*task{}, volumes: map[string]string{}}
 }
 
 // Labels returns a copy of the labels on an entity (for assertions).
@@ -141,6 +144,9 @@ func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 		}
 		_ = json.Unmarshal(raw, &p)
 		for _, l := range p.Label {
+			if l.EntityType != "VOLUME" || l.Namespace != "SYSTEM" || l.EntityID == "" {
+				return nil, &rpcError{Code: -3, Message: "INVALID_ARGUMENT: unsupported label " + l.Name}
+			}
 			if method == "setLabels" {
 				s.labels[l.EntityID+"/"+l.Name] = l
 			} else {
@@ -163,12 +169,19 @@ func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 		return map[string]any{"label": out}, nil
 	case "createTask":
 		var p struct {
+			Type    string   `json:"task_type"`
 			Volumes []string `json:"restrict_to_volumes"`
 		}
 		_ = json.Unmarshal(raw, &p)
+		if p.Type != "ENFORCE_PLACEMENT" || len(p.Volumes) != 1 {
+			return nil, &rpcError{Code: -3, Message: "INVALID_ARGUMENT: want ENFORCE_PLACEMENT restricted to one volume"}
+		}
 		s.seq++
 		id := fmt.Sprintf("%d", 1000+s.seq)
-		s.tasks[id] = &task{volumes: p.Volumes}
+		s.tasks[id] = &task{fails: s.FailTasks > 0}
+		if s.FailTasks > 0 {
+			s.FailTasks--
+		}
 		return map[string]any{"task_id": id}, nil
 	case "getTaskList":
 		var p struct {
@@ -182,42 +195,28 @@ func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 				continue
 			}
 			t.polls++
-			state, frac := "RUNNING", float64(t.polls)/float64(s.StepsToFinish+1)
+			state, frac, failed := "RUNNING", float64(t.polls)/float64(s.StepsToFinish+1), 0.0
 			if t.polls > s.StepsToFinish {
 				state, frac = "FINISHED", 1.0
+				if t.fails {
+					state, frac, failed = "FAILED", 0.5, 0.5
+				}
 			}
 			tasks = append(tasks, map[string]any{"task_id": id, "state": state,
-				"progress": map[string]any{"success_fraction": frac, "failure_fraction": 0, "eta_s": 5}})
+				"progress": map[string]any{"success_fraction": frac, "failure_fraction": failed, "eta_s": 5}})
 		}
 		return map[string]any{"tasks": tasks}, nil
-	case "setTenant":
-		var p struct {
-			Tenant struct {
-				Name string `json:"name"`
-			} `json:"tenant"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		id, ok := s.tenants[p.Tenant.Name]
-		if !ok {
-			id = s.nextID("10000000")
-			s.tenants[p.Tenant.Name] = id
-		}
-		return map[string]any{"tenant_id": id}, nil
-	case "resolveTenantName":
-		var p struct {
-			Name string `json:"tenant_name"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		id, ok := s.tenants[p.Name]
-		if !ok {
-			return nil, &rpcError{Code: -24, Message: "ENTITY_NOT_FOUND: Tenant " + p.Name + " does not exist"}
-		}
-		return map[string]any{"tenant_id": id, "tenant_name": p.Name}, nil
+	case "getTenant":
+		return map[string]any{"tenant": []any{map[string]any{"tenant_id": defaultTenant, "name": "My Tenant"}}}, nil
 	case "createVolume":
 		var p struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Tenant string `json:"tenant_domain"`
 		}
 		_ = json.Unmarshal(raw, &p)
+		if p.Tenant != defaultTenant {
+			return nil, &rpcError{Code: -24, Message: "ENTITY_NOT_FOUND: Tenant '" + p.Tenant + "' does not exist"}
+		}
 		if _, ok := s.volumes[p.Name]; ok {
 			return nil, &rpcError{Code: -2, Message: "ENTITY_EXISTS_ALREADY"}
 		}

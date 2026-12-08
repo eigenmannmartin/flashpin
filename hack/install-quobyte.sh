@@ -101,22 +101,16 @@ fi
 qb getDeviceList '{}' | jq -c '[.. | objects | select(.content_type?) | .content_type]'
 endlog
 
-# 5. Smoke test: tenant + volume creation, retried until the cluster accepts them.
+# 5. Smoke test: create a volume in the default tenant (a free license allows only that one).
 log "smoke test"
-ensure_tenant() {
-  if qb resolveTenantName '{"tenant_name":"flashpin-e2e","tenant_id":""}' | jq -e '.result.tenant_id // empty' >/dev/null; then
-    return 0
-  fi
-  qb setTenant '{"tenant":{"name":"flashpin-e2e"}}' >&2; echo >&2
-  return 1
-}
 create_check() {
-  ensure_tenant || return 1
-  local out
-  out=$(qb createVolume "{\"name\":\"install-check-$RANDOM\",\"tenant_domain\":\"flashpin-e2e\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
+  local tenant out
+  out=$(qb getTenant '{}'); echo "$out" >&2
+  tenant=$(jq -er '[.. | objects | select(.tenant_id?)][0].tenant_id' <<<"$out") || return 1
+  out=$(qb createVolume "{\"name\":\"install-check-$RANDOM\",\"tenant_domain\":\"$tenant\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
   echo "$out" >&2
   jq -e '.result.volume_uuid' <<<"$out" >/dev/null
 }
-retry 60 create_check
+retry 20 create_check
 endlog
 echo "Quobyte is ready (API svc/quobyte-api.$NS:7860)"
