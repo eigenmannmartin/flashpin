@@ -1,0 +1,26 @@
+# e2e against a real Quobyte cluster installed into namespace "quobyte"
+# by hack/install-quobyte.sh.
+namespace: flashpin-system
+resources:
+  - ../../default
+images:
+  - name: ghcr.io/eigenmannmartin/quobyte-flashpin-operator
+    newName: flashpin-operator
+    newTag: e2e
+configMapGenerator:
+  - name: flashpin-operator-config
+    envs: [config.env]
+secretGenerator:
+  - name: flashpin-operator-quobyte
+    literals:
+      - url=http://quobyte-api.quobyte.svc:7860
+      - user=admin
+      - password=quobyte
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  - target: {kind: Deployment, name: flashpin-operator}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never

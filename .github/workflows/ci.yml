@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generated files are up to date
+        run: |
+          make generate
+          git diff --exit-code
+      - run: make test
+      - run: make build
+
+  e2e:
+    name: e2e (${{ matrix.quobyte }} Quobyte)
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        quobyte: [fake, real]
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---- install everything -------------------------------------------
+      - name: Install test tools (bats, jq)
+        run: sudo apt-get update -q && sudo apt-get install -y -q bats jq
+      - name: Install k3s
+        run: hack/install-k3s.sh
+      - name: Install Quobyte (quobyte-cluster chart)
+        if: matrix.quobyte == 'real'
+        run: hack/install-quobyte.sh
+      - name: Build and deploy the operator
+        run: hack/deploy-operator.sh ${{ matrix.quobyte == 'real' && 'quobyte' || 'fake' }}
+
+      # ---- verify ------------------------------------------------------------
+      - name: bats e2e suite
+        env:
+          QUOBYTE_SVC: ${{ matrix.quobyte == 'real' && 'quobyte-api' || 'fakequobyte' }}
+          QUOBYTE_NAMESPACE: ${{ matrix.quobyte == 'real' && 'quobyte' || 'flashpin-system' }}
+          WARM_TIMEOUT: ${{ matrix.quobyte == 'real' && '600' || '120' }}
+          E2E_KEEP: "1"
+        run: bats --print-output-on-failure --timing test/e2e
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get flashvolumes,volumeflashpins -A -o wide || true
+          kubectl get flashvolumes -o yaml || true
+          kubectl -n flashpin-e2e get volumeflashpins,pods -o yaml || true
+          kubectl -n flashpin-system logs deploy/flashpin-operator --tail=300 || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+
+  image:
+    name: Publish image
+    needs: e2e
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}

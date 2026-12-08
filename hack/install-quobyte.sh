@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Install a minimal single-node Quobyte cluster into k3s for e2e tests.
+#
+# The quobyte-cluster chart bootstraps only the registry device (on a PVC).
+# Metadata and data services use devices mounted on the host under
+# /var/lib/quobyte (hostPath, bidirectional propagation), so we provide
+# loop-backed filesystems there and register them with qmkdev.
+set -euo pipefail
+NS="${QUOBYTE_NAMESPACE:-quobyte}"
+CHART="${QUOBYTE_CHART:-oci://quay.io/quobyte/charts/quobyte-cluster}"
+CHART_VERSION="${QUOBYTE_CHART_VERSION:-1.0.3}"
+USER_="${QUOBYTE_USER:-admin}"
+PASS="${QUOBYTE_PASSWORD:-quobyte}"
+DEV_ROOT=/var/lib/quobyte/devices
+DEV_SIZE="${QUOBYTE_DEVICE_SIZE:-8G}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+log() { echo "::group::$*" >&2 2>/dev/null || echo "== $*" >&2; }
+endlog() { echo "::endgroup::" >&2; }
+
+diagnose() {
+  echo "---- Quobyte install failed; diagnostics ----" >&2
+  kubectl -n "$NS" get all -o wide || true
+  kubectl -n "$NS" get events --sort-by=.lastTimestamp | tail -40 || true
+  for p in $(kubectl -n "$NS" get pods -o name); do
+    echo "---- logs $p" >&2
+    kubectl -n "$NS" logs "$p" --all-containers --tail=80 || true
+  done
+  [[ -n "${API:-}" ]] && qb getDeviceList '{}' || true
+}
+trap diagnose ERR
+
+# 1. Host devices: one filesystem each for metadata and data.
+log "host devices"
+sudo mkdir -p "$DEV_ROOT"
+for dev in meta0 data0; do
+  img="/var/lib/quobyte-$dev.img"
+  if ! mountpoint -q "$DEV_ROOT/$dev"; then
+    sudo truncate -s "$DEV_SIZE" "$img"
+    sudo mkfs.ext4 -q -F "$img"
+    sudo mkdir -p "$DEV_ROOT/$dev"
+    sudo mount -o loop "$img" "$DEV_ROOT/$dev"
+  fi
+done
+sudo sysctl -w net.core.rmem_max=67108864 net.core.wmem_max=1048576 >/dev/null
+df -h "$DEV_ROOT"/*
+endlog
+
+# 2. Chart.
+log "helm install $CHART@$CHART_VERSION"
+helm show values "$CHART" --version "$CHART_VERSION" > /tmp/quobyte-chart-values.yaml
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+helm upgrade --install quobyte "$CHART" --version "$CHART_VERSION" -n "$NS" \
+  -f "$HERE/quobyte-values.yaml" --wait=false
+endlog
+
+log "wait for Quobyte pods"
+kubectl -n "$NS" rollout status statefulset/quobyte-registry --timeout=600s 2>/dev/null ||
+  kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-reg --timeout=600s
+kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-meta --timeout=600s
+kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-data --timeout=600s
+kubectl -n "$NS" rollout status deploy/quobyte-api --timeout=600s
+kubectl -n "$NS" get pods -o wide
+endlog
+
+# 3. API access from the runner.
+kubectl -n "$NS" port-forward svc/quobyte-api 17861:7860 >/dev/null 2>&1 &
+PF=$!
+trap 'kill $PF 2>/dev/null || true' EXIT
+API=http://127.0.0.1:17861
+qb() {
+  curl -sS -m 30 -u "$USER_:$PASS" -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":\"install\",\"method\":\"$1\",\"params\":$2}" "$API"
+}
+retry() { local n=$1; shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 5; done; return 1; }
+retry 60 bash -c "curl -s -o /dev/null $API"
+
+has_device() { # <content-type>
+  qb getDeviceList '{}' | jq -e --arg t "$1" '[.. | objects | select(.content_type? == $t)] | length > 0' >/dev/null
+}
+
+# 4. Register metadata and data devices.
+log "register devices"
+mkdev() { # <pod-label> <type> <path>
+  local pod
+  pod=$(kubectl -n "$NS" get pod -l "app=$1" -o jsonpath='{.items[0].metadata.name}')
+  if ! kubectl -n "$NS" exec "$pod" -- test -f "$3/QUOBYTE_DEV_SETUP"; then
+    kubectl -n "$NS" exec "$pod" -- /usr/bin/qmkdev -t "$2" "$3" ||
+      kubectl -n "$NS" exec "$pod" -- /usr/bin/qmkdev -d -t "$2" "$3"
+  fi
+}
+mkdev quobyte-meta METADATA "$DEV_ROOT/meta0"
+mkdev quobyte-data DATA "$DEV_ROOT/data0"
+# Services pick up new devices on their own; restart them if they have not
+# after a while (the devices live on the host, so they survive the restart).
+if ! retry 18 has_device METADATA || ! retry 6 has_device DATA; then
+  echo "devices not picked up yet; restarting metadata/data services" >&2
+  kubectl -n "$NS" delete pod -l 'app in (quobyte-meta,quobyte-data)' --wait=true
+  kubectl -n "$NS" wait --for=condition=Ready pod -l 'app in (quobyte-meta,quobyte-data)' --timeout=600s
+  retry 60 has_device METADATA
+  retry 60 has_device DATA
+fi
+qb getDeviceList '{}' | jq -c '[.. | objects | select(.content_type?) | .content_type]'
+endlog
+
+# 5. Smoke test: the cluster can create a volume (proves metadata is usable).
+log "smoke test"
+qb setTenant '{"tenant":{"name":"flashpin-e2e"}}' >/dev/null || true
+create_check() {
+  local out
+  out=$(qb createVolume "{\"name\":\"install-check-$RANDOM\",\"tenant_domain\":\"flashpin-e2e\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
+  echo "$out" >&2
+  jq -e '.result.volume_uuid' <<<"$out" >/dev/null
+}
+retry 60 create_check
+endlog
+echo "Quobyte is ready (API svc/quobyte-api.$NS:7860)"

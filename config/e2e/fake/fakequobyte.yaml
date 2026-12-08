@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakequobyte
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakequobyte}
+  template:
+    metadata:
+      labels: {app: fakequobyte}
+    spec:
+      containers:
+        - name: fakequobyte
+          image: flashpin-operator:e2e
+          imagePullPolicy: Never
+          command: ["/fakequobyte"]
+          ports: [{containerPort: 7860}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakequobyte
+spec:
+  selector: {app: fakequobyte}
+  ports: [{port: 7860, targetPort: 7860}]
