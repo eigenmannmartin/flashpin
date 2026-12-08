@@ -43,6 +43,7 @@ for dev in meta0 data0; do
   fi
 done
 sudo sysctl -w net.core.rmem_max=67108864 net.core.wmem_max=1048576 >/dev/null
+sudo swapoff -a   # Quobyte services refuse to run well with swap enabled
 df -h "$DEV_ROOT"/*
 endlog
 
@@ -69,11 +70,11 @@ kubectl -n "$NS" rollout status deploy/quobyte-api --timeout=600s
 kubectl -n "$NS" get pods -o wide
 endlog
 
-# 3. API access from the runner.
-kubectl -n "$NS" port-forward svc/quobyte-api 17861:7860 >/dev/null 2>&1 &
-PF=$!
-trap 'kill $PF 2>/dev/null || true' EXIT
-API=http://127.0.0.1:17861
+# 3. API access from the runner. On a k3s node the host can reach Service
+# ClusterIPs directly; kubectl port-forward is avoided because it exits on the
+# first refused connection (the API listens a few seconds after "Running").
+API="http://$(kubectl -n "$NS" get svc quobyte-api -o jsonpath='{.spec.clusterIP}'):7860"
+echo "Quobyte API: $API"
 qb() {
   curl -sS -m 30 -u "$USER_:$PASS" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":\"install\",\"method\":\"$1\",\"params\":$2}" "$API"

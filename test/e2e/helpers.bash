@@ -1,8 +1,8 @@
 # Shared helpers for the e2e bats suite.
 #
 # Environment:
-#   QUOBYTE_URL       Quobyte JSON-RPC endpoint. If unset, a port-forward to
-#                     $QUOBYTE_SVC is opened (svc/<name> in $QUOBYTE_NAMESPACE).
+#   QUOBYTE_URL       Quobyte JSON-RPC endpoint. If unset, the ClusterIP of
+#                     svc/$QUOBYTE_SVC in $QUOBYTE_NAMESPACE is used.
 #   QUOBYTE_SVC       quobyte-api (real) or fakequobyte (fake mode)
 #   QUOBYTE_NAMESPACE quobyte (real) or flashpin-system (fake mode)
 #   QUOBYTE_USER / QUOBYTE_PASSWORD   default admin / quobyte
@@ -18,18 +18,15 @@
 : "${E2E_NS:=flashpin-e2e}"
 : "${WARM_TIMEOUT:=300}"
 PREWARM_GATE="hpc.unisg.ch/prewarm"
-PF_PORT=17860
 
-start_port_forward() {
+# resolve_quobyte_url: use the Service ClusterIP, reachable from a k3s node.
+# (No kubectl port-forward: it exits on the first refused connection.)
+resolve_quobyte_url() {
   if [[ -n "${QUOBYTE_URL:-}" ]]; then return 0; fi
-  kubectl -n "$QUOBYTE_NAMESPACE" port-forward "svc/$QUOBYTE_SVC" "$PF_PORT:7860" >/dev/null 2>&1 3>&- &
-  echo $! >"$BATS_FILE_TMPDIR/pf.pid"
-  export QUOBYTE_URL="http://127.0.0.1:$PF_PORT"
-  wait_for 30 curl -s -o /dev/null "$QUOBYTE_URL"
-}
-
-stop_port_forward() {
-  [[ -f "$BATS_FILE_TMPDIR/pf.pid" ]] && kill "$(cat "$BATS_FILE_TMPDIR/pf.pid")" 2>/dev/null || true
+  local ip
+  ip=$(kubectl -n "$QUOBYTE_NAMESPACE" get svc "$QUOBYTE_SVC" -o jsonpath='{.spec.clusterIP}')
+  export QUOBYTE_URL="http://$ip:7860"
+  wait_for 60 curl -s -o /dev/null "$QUOBYTE_URL"
 }
 
 # qb <method> <params-json>: raw JSON-RPC call, prints the response body.

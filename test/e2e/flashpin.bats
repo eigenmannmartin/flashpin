@@ -5,12 +5,11 @@
 load helpers
 
 setup_file() {
-  start_port_forward
+  resolve_quobyte_url
   kubectl create namespace "$E2E_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
 teardown_file() {
-  stop_port_forward
   # E2E_KEEP leaves the test objects in place for post-mortem diagnostics.
   if [[ -n "${E2E_KEEP:-}" ]]; then return 0; fi
   kubectl delete namespace "$E2E_NS" --wait=false --ignore-not-found >/dev/null 2>&1 || true
