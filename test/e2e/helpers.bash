@@ -22,7 +22,7 @@ PF_PORT=17860
 
 start_port_forward() {
   if [[ -n "${QUOBYTE_URL:-}" ]]; then return 0; fi
-  kubectl -n "$QUOBYTE_NAMESPACE" port-forward "svc/$QUOBYTE_SVC" "$PF_PORT:7860" >/dev/null 2>&1 &
+  kubectl -n "$QUOBYTE_NAMESPACE" port-forward "svc/$QUOBYTE_SVC" "$PF_PORT:7860" >/dev/null 2>&1 3>&- &
   echo $! >"$BATS_FILE_TMPDIR/pf.pid"
   export QUOBYTE_URL="http://127.0.0.1:$PF_PORT"
   wait_for 30 curl -s -o /dev/null "$QUOBYTE_URL"

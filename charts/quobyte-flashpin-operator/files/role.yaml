@@ -1,0 +1,63 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flashpin-operator
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  - persistentvolumes
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - patch
+- apiGroups:
+  - hpc.unisg.ch
+  resources:
+  - flashvolumes
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - hpc.unisg.ch
+  resources:
+  - flashvolumes/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - hpc.unisg.ch
+  resources:
+  - flashvolumes/status
+  - volumeflashpins/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - hpc.unisg.ch
+  resources:
+  - volumeflashpins
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get

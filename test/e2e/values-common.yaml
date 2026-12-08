@@ -1,0 +1,16 @@
+# Helm values shared by both e2e modes: locally built image, timers in seconds.
+image:
+  repository: flashpin-operator
+  tag: e2e
+  pullPolicy: Never
+logLevel: debug
+config:
+  warmGraceSeconds: 10
+  reconcileIntervalSeconds: 3
+  pinReconcileIntervalSeconds: 10
+  residentReverifySeconds: 5
+  gateDeadlineSeconds: 300
+  maxVolumeBytes: 1099511627776
+quobyte:
+  user: admin
+  password: quobyte

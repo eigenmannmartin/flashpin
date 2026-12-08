@@ -1,0 +1,7 @@
+apiVersion: v2
+name: quobyte-flashpin-operator
+description: Pre-warms Quobyte volumes onto SSD for pods gated on hpc.unisg.ch/prewarm
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"   # pod scheduling gates

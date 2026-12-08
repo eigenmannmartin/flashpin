@@ -1,7 +1,8 @@
 CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.2
+CHART := charts/quobyte-flashpin-operator
 IMG ?= ghcr.io/eigenmannmartin/quobyte-flashpin-operator:latest
 
-.PHONY: all generate test build docker-build e2e-fake e2e-quobyte e2e-test
+.PHONY: all generate lint test build docker-build e2e-fake e2e-quobyte e2e-test
 
 all: generate test build
 
@@ -9,6 +10,11 @@ generate: ## Regenerate deepcopy, CRDs and RBAC
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd:allowDangerousTypes=true rbac:roleName=flashpin-operator paths=./... \
 		output:crd:artifacts:config=config/crd output:rbac:artifacts:config=config/rbac
+	cp config/crd/*.yaml $(CHART)/crds/
+	cp config/rbac/role.yaml $(CHART)/files/role.yaml
+
+lint: ## Lint the Helm chart
+	helm lint $(CHART) --set quobyte.apiURL=http://q:7860 --set quobyte.user=u --set quobyte.password=p
 
 test: ## Unit tests
 	go vet ./...

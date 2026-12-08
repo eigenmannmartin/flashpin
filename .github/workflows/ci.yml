@@ -33,6 +33,7 @@ jobs:
           make generate
           git diff --exit-code
       - run: make test
+      - run: make lint
       - run: make build
 
   e2e:
@@ -83,7 +84,7 @@ jobs:
           kubectl get flashvolumes,volumeflashpins -A -o wide || true
           kubectl get flashvolumes -o yaml || true
           kubectl -n flashpin-e2e get volumeflashpins,pods -o yaml || true
-          kubectl -n flashpin-system logs deploy/flashpin-operator --tail=300 || true
+          kubectl -n flashpin-system logs deploy/flashpin-quobyte-flashpin-operator --tail=300 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
 
   image:

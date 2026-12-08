@@ -39,7 +39,8 @@ Pod (gated: hpc.unisg.ch/prewarm) ──owns──▶ VolumeFlashPin ──label
 
 Not ported, to keep this minimal: Run:AI PodGroup progress events, Prometheus flash
 metrics, DataVolume name indirection, and HA. It runs as a single replica with
-`Recreate`, and `--leader-elect` exists if you ever want more replicas. Pins are
+`Recreate`; the chart's `leaderElection.enabled` adds the lease RBAC if you ever want
+more. Pins are
 expected to be minted by a Kyverno policy from a pod annotation, as in the Python
 operator's design notes. That policy is not part of this repo.
 
@@ -47,7 +48,7 @@ operator's design notes. That policy is not part of this repo.
 
 | Env var | Default | |
 |---|---|---|
-| `QUOBYTE_API_URL`, `QUOBYTE_ADMIN_USER`, `QUOBYTE_ADMIN_PASSWORD` | – | required (Secret `flashpin-operator-quobyte`) |
+| `QUOBYTE_API_URL`, `QUOBYTE_ADMIN_USER`, `QUOBYTE_ADMIN_PASSWORD` | – | required (chart: `quobyte.*`) |
 | `FLASH_PLACEMENT_LABEL_KEY` / `_VALUE` | `tier` / `ssd` | label your Quobyte SSD placement policy matches |
 | `FLASH_WARM_GRACE_SECONDS` | `604800` | hold time after the last pin |
 | `FLASH_MAX_VOLUME_BYTES` | `10Ti` | larger volumes are not warmed (`TooLarge`) |
@@ -58,22 +59,28 @@ operator's design notes. That policy is not part of this repo.
 | `FLASH_PIN_RECONCILE_INTERVAL_SECONDS` | `120` | pin backstop resync |
 | `FLASH_MAX_WARM_ATTEMPTS` | `3` | before `MigrationFailed` |
 
-Optional tuning goes in ConfigMap `flashpin-operator-config`.
-
-## Install
+## Install (Helm)
 
 ```bash
-kubectl create namespace flashpin-system
-kubectl -n flashpin-system create secret generic flashpin-operator-quobyte \
-  --from-literal=url=http://<quobyte-api>:7860 --from-literal=user=<admin> --from-literal=password=<pw>
-kubectl apply -k config/default
+helm upgrade --install flashpin charts/quobyte-flashpin-operator \
+  -n flashpin-system --create-namespace \
+  --set quobyte.apiURL=http://<quobyte-api>:7860 \
+  --set quobyte.existingSecret=<secret with keys user, password>
 ```
+
+Every `FLASH_*` setting above is a key under `config:` in
+[`values.yaml`](charts/quobyte-flashpin-operator/values.yaml). Instead of
+`existingSecret` you can pass `quobyte.user` / `quobyte.password` and the chart will
+create the Secret for you. CRDs ship in the chart's `crds/` directory, so Helm installs
+them but never upgrades or deletes them; apply `charts/quobyte-flashpin-operator/crds/`
+yourself on upgrades.
 
 ## Development
 
 ```bash
 make test        # go vet + unit tests (fake client + in-repo fake Quobyte API)
-make generate    # deepcopy, CRDs, RBAC via controller-gen
+make generate    # deepcopy, CRDs, RBAC via controller-gen (also synced into the chart)
+make lint        # helm lint
 ```
 
 ### End-to-end tests
@@ -90,7 +97,8 @@ drives the cluster with `kubectl` and checks Quobyte over JSON-RPC:
    - waits for the devices to show up
    - smoke-tests `createVolume`
 3. `hack/deploy-operator.sh quobyte|fake` builds the image, imports it into k3s and
-   applies `config/e2e/<mode>`, which shortens timers to seconds.
+   installs the Helm chart with `test/e2e/values-*.yaml`, which shortens timers to
+   seconds.
 4. `bats test/e2e` runs these checks:
    - CRDs are established, the operator is ready and the API answers
    - a pin without an owner is ignored

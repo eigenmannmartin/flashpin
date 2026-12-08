@@ -15,6 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -273,6 +274,13 @@ func (r *VolumeFlashPinReconciler) releaseGate(ctx context.Context, namespace, p
 	return true, nil
 }
 
+func syncReason(fv *flashv1.FlashVolume) string {
+	if c := meta.FindStatusCondition(fv.Status.Conditions, condFlashSync); c != nil {
+		return c.Reason
+	}
+	return ""
+}
+
 func (r *VolumeFlashPinReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Now == nil {
 		r.Now = time.Now
@@ -292,7 +300,15 @@ func (r *VolumeFlashPinReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&flashv1.VolumeFlashPin{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&flashv1.FlashVolume{}, volumeToPins).
+		// Wake pins on transitions that matter for the gate; progress-only
+		// updates are picked up on the pin's resync.
+		Watches(&flashv1.FlashVolume{}, volumeToPins, builder.WithPredicates(predicate.Funcs{
+			UpdateFunc: func(e event.UpdateEvent) bool {
+				o, n := e.ObjectOld.(*flashv1.FlashVolume), e.ObjectNew.(*flashv1.FlashVolume)
+				return o.Status.Phase != n.Status.Phase || o.Status.Pinned != n.Status.Pinned ||
+					syncReason(o) != syncReason(n)
+			},
+		})).
 		Named("volumeflashpin").
 		Complete(r)
 }

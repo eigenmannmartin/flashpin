@@ -1,3 +1,4 @@
+# In-repo fake Quobyte API for the fast e2e mode (same image as the operator).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

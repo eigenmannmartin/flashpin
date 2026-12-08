@@ -1,0 +1,68 @@
+image:
+  repository: ghcr.io/eigenmannmartin/quobyte-flashpin-operator
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Single replica by design: all state lives in the CRs, so an outage only
+# delays warm/cool decisions. Enable leader election before running more.
+leaderElection:
+  enabled: false
+
+quobyte:
+  # JSON-RPC management API, e.g. http://quobyte-api.quobyte.svc:7860
+  apiURL: ""
+  # Use an existing Secret with keys `user` and `password` ...
+  existingSecret: ""
+  # ... or let the chart create one.
+  user: ""
+  password: ""
+
+# Operator settings (FLASH_* env vars). Durations are in seconds.
+config:
+  placementLabelKey: tier
+  placementLabelValue: ssd
+  warmGraceSeconds: 604800          # hold time after the last pin
+  maxVolumeBytes: 10995116277760    # 10 TiB; larger volumes are not warmed
+  residentReverifySeconds: 300
+  prewarmGateName: hpc.unisg.ch/prewarm
+  gateDeadlineSeconds: 900          # force-release the gate after this
+  reconcileIntervalSeconds: 30      # migration poll interval
+  pinReconcileIntervalSeconds: 120
+  maxWarmAttempts: 3
+
+logLevel: info   # zap level: debug, info, error
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+metrics:
+  port: 8080
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

@@ -1,0 +1,19 @@
+{{- $c := .Values.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "flashpin.fullname" . }}
+  labels:
+    {{- include "flashpin.labels" . | nindent 4 }}
+data:
+  QUOBYTE_API_URL: {{ required "quobyte.apiURL is required" .Values.quobyte.apiURL | quote }}
+  FLASH_PLACEMENT_LABEL_KEY: {{ $c.placementLabelKey | quote }}
+  FLASH_PLACEMENT_LABEL_VALUE: {{ $c.placementLabelValue | quote }}
+  FLASH_WARM_GRACE_SECONDS: {{ $c.warmGraceSeconds | int64 | quote }}
+  FLASH_MAX_VOLUME_BYTES: {{ $c.maxVolumeBytes | int64 | quote }}
+  FLASH_RESIDENT_REVERIFY_SECONDS: {{ $c.residentReverifySeconds | int64 | quote }}
+  FLASH_PREWARM_GATE_NAME: {{ $c.prewarmGateName | quote }}
+  FLASH_GATE_DEADLINE_SECONDS: {{ $c.gateDeadlineSeconds | int64 | quote }}
+  FLASH_RECONCILE_INTERVAL_SECONDS: {{ $c.reconcileIntervalSeconds | int64 | quote }}
+  FLASH_PIN_RECONCILE_INTERVAL_SECONDS: {{ $c.pinReconcileIntervalSeconds | int64 | quote }}
+  FLASH_MAX_WARM_ATTEMPTS: {{ $c.maxWarmAttempts | int64 | quote }}

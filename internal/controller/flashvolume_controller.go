@@ -305,7 +305,15 @@ func (r *FlashVolumeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 					!o.Status.WarmGraceUntil.Equal(n.Status.WarmGraceUntil)
 			},
 		})).
-		Watches(&flashv1.VolumeFlashPin{}, pinToVolumes).
+		// Only pin create/delete/label changes alter demand. Pin status writes
+		// (mirrored progress) must not wake us, or the two controllers would
+		// poll Quobyte in a tight loop while a migration runs.
+		Watches(&flashv1.VolumeFlashPin{}, pinToVolumes, builder.WithPredicates(predicate.Or(
+			predicate.LabelChangedPredicate{},
+			predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+				return !e.ObjectNew.GetDeletionTimestamp().Equal(e.ObjectOld.GetDeletionTimestamp())
+			}},
+		))).
 		Named("flashvolume").
 		Complete(r)
 }

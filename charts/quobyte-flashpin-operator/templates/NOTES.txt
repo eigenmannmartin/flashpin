@@ -1,0 +1,8 @@
+quobyte-flashpin-operator is running in {{ .Release.Namespace }}.
+
+Volumes are warmed for VolumeFlashPins owner-referenced to a Pod; the pod's
+"{{ .Values.config.prewarmGateName }}" scheduling gate is removed once its
+volumes are SSD-resident.
+
+  kubectl get flashvolumes
+  kubectl get volumeflashpins -A

@@ -54,11 +54,17 @@ helm upgrade --install quobyte "$CHART" --version "$CHART_VERSION" -n "$NS" \
   -f "$HERE/quobyte-values.yaml" --wait=false
 endlog
 
+# wait_pods <label-selector> <count>: wait until <count> pods exist, then Ready.
+# (kubectl wait fails immediately when nothing matches the selector yet.)
+wait_pods() {
+  timeout 600 bash -c "until [ \$(kubectl -n $NS get pod -l '$1' -o name | wc -l) -ge $2 ]; do sleep 3; done"
+  kubectl -n "$NS" wait --for=condition=Ready pod -l "$1" --timeout=600s
+}
+
 log "wait for Quobyte pods"
-kubectl -n "$NS" rollout status statefulset/quobyte-registry --timeout=600s 2>/dev/null ||
-  kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-reg --timeout=600s
-kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-meta --timeout=600s
-kubectl -n "$NS" wait --for=condition=Ready pod -l app=quobyte-data --timeout=600s
+wait_pods app=quobyte-reg 1
+wait_pods app=quobyte-meta 1
+wait_pods app=quobyte-data 1
 kubectl -n "$NS" rollout status deploy/quobyte-api --timeout=600s
 kubectl -n "$NS" get pods -o wide
 endlog
@@ -96,7 +102,7 @@ mkdev quobyte-data DATA "$DEV_ROOT/data0"
 if ! retry 18 has_device METADATA || ! retry 6 has_device DATA; then
   echo "devices not picked up yet; restarting metadata/data services" >&2
   kubectl -n "$NS" delete pod -l 'app in (quobyte-meta,quobyte-data)' --wait=true
-  kubectl -n "$NS" wait --for=condition=Ready pod -l 'app in (quobyte-meta,quobyte-data)' --timeout=600s
+  wait_pods 'app in (quobyte-meta,quobyte-data)' 2
   retry 60 has_device METADATA
   retry 60 has_device DATA
 fi

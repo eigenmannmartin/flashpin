@@ -10,9 +10,10 @@ setup_file() {
 }
 
 teardown_file() {
+  stop_port_forward
+  # E2E_KEEP leaves the test objects in place for post-mortem diagnostics.
   if [[ -n "${E2E_KEEP:-}" ]]; then return 0; fi
   kubectl delete namespace "$E2E_NS" --wait=false --ignore-not-found >/dev/null 2>&1 || true
-  stop_port_forward
 }
 
 @test "CRDs are established" {
@@ -22,7 +23,7 @@ teardown_file() {
 
 @test "operator is running" {
   if [[ -n "${OPERATOR_OUT_OF_CLUSTER:-}" ]]; then skip "operator runs out of cluster"; fi
-  kubectl -n flashpin-system rollout status deploy/flashpin-operator --timeout=120s
+  kubectl -n flashpin-system rollout status deploy/flashpin-quobyte-flashpin-operator --timeout=120s
 }
 
 @test "Quobyte API answers" {
@@ -45,7 +46,7 @@ EOF
   gated_pod typo-pod
   pin_for_pod typo-pin typo-pod does-not-exist
   wait_for 60 gate_released typo-pod
-  [ "$(pin_field typo-pin 'mounts[0].phase')" = "NotPinned" ]
+  wait_for 30 field_is pin_field typo-pin 'mounts[0].phase' NotPinned
   [ "$(pod_gates typo-pod)" = "e2e/keep-me" ]
 }
 
@@ -70,7 +71,7 @@ EOF
   wait_for 60 field_is pin_field job-0-pin 'mounts[0].phase' Resident
   wait_for 60 gate_released job-0
   [ "$(pod_gates job-0)" = "e2e/keep-me" ]
-  [ "$(pin_field job-0-pin gateReleased)" = "true" ]
+  wait_for 30 field_is pin_field job-0-pin gateReleased true
 
   # Pod deleted -> pin garbage-collected -> after the warm grace the volume cools.
   kubectl -n "$E2E_NS" delete pod job-0 --wait=true
