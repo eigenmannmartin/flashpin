@@ -171,6 +171,16 @@ func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 			s.tenants[p.Tenant.Name] = id
 		}
 		return map[string]any{"tenant_id": id}, nil
+	case "resolveTenantName":
+		var p struct {
+			Name string `json:"tenant_name"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		id, ok := s.tenants[p.Name]
+		if !ok {
+			return nil, &rpcError{Code: -24, Message: "ENTITY_NOT_FOUND: Tenant " + p.Name + " does not exist"}
+		}
+		return map[string]any{"tenant_id": id, "tenant_name": p.Name}, nil
 	case "createVolume":
 		var p struct {
 			Name string `json:"name"`

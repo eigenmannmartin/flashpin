@@ -86,6 +86,15 @@ jobs:
           kubectl -n flashpin-e2e get volumeflashpins,pods -o yaml || true
           kubectl -n flashpin-system logs deploy/flashpin-quobyte-flashpin-operator --tail=300 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          if [ "${{ matrix.quobyte }}" = real ]; then
+            API="http://$(kubectl -n quobyte get svc quobyte-api -o jsonpath='{.spec.clusterIP}'):7860"
+            for m in getTaskList getLabels getDeviceList; do
+              echo "---- Quobyte $m"
+              curl -sS -m 20 -u admin:quobyte -H 'Content-Type: application/json' \
+                -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$m\",\"params\":{}}" "$API" | jq . | head -150 || true
+            done
+            kubectl -n quobyte logs deploy/quobyte-api --tail=100 || true
+          fi
 
   image:
     name: Publish image

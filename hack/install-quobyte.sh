@@ -12,7 +12,7 @@ CHART_VERSION="${QUOBYTE_CHART_VERSION:-1.0.3}"
 USER_="${QUOBYTE_USER:-admin}"
 PASS="${QUOBYTE_PASSWORD:-quobyte}"
 DEV_ROOT=/var/lib/quobyte/devices
-DEV_SIZE="${QUOBYTE_DEVICE_SIZE:-8G}"
+DEV_SIZE="${QUOBYTE_DEVICE_SIZE:-64G}"   # sparse; qmkdev warns below ~10G
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 log() { echo "::group::$*" >&2 2>/dev/null || echo "== $*" >&2; }
@@ -110,10 +110,19 @@ fi
 qb getDeviceList '{}' | jq -c '[.. | objects | select(.content_type?) | .content_type]'
 endlog
 
-# 5. Smoke test: the cluster can create a volume (proves metadata is usable).
+# 5. Smoke test: tenant + volume creation (proves metadata is usable). The
+# cluster may reject config changes for a while after devices register, so
+# the tenant is (re)created inside the retry loop.
 log "smoke test"
-qb setTenant '{"tenant":{"name":"flashpin-e2e"}}' >/dev/null || true
+ensure_tenant() {
+  if qb resolveTenantName '{"tenant_name":"flashpin-e2e","tenant_id":""}' | jq -e '.result.tenant_id // empty' >/dev/null; then
+    return 0
+  fi
+  qb setTenant '{"tenant":{"name":"flashpin-e2e"}}' >&2; echo >&2
+  return 1
+}
 create_check() {
+  ensure_tenant || return 1
   local out
   out=$(qb createVolume "{\"name\":\"install-check-$RANDOM\",\"tenant_domain\":\"flashpin-e2e\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
   echo "$out" >&2

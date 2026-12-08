@@ -50,7 +50,8 @@ wait_for() {
 
 # create_volume <name>: creates a Quobyte volume, prints its uuid.
 create_volume() {
-  qb setTenant "{\"tenant\":{\"name\":\"$QUOBYTE_TENANT\"}}" >/dev/null || true
+  qb resolveTenantName "{\"tenant_name\":\"$QUOBYTE_TENANT\",\"tenant_id\":\"\"}" | jq -e '.result.tenant_id // empty' >/dev/null ||
+    qb setTenant "{\"tenant\":{\"name\":\"$QUOBYTE_TENANT\"}}" >&2
   local out
   out=$(qb createVolume "{\"name\":\"$1\",\"tenant_domain\":\"$QUOBYTE_TENANT\",\"root_user_id\":\"root\",\"root_group_id\":\"root\",\"configuration_name\":\"BASE\"}")
   local id
