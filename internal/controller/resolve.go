@@ -20,8 +20,7 @@ type ResolvedVolume struct {
 	SizeBytes int64 // 0 when unknown
 }
 
-// NormalizeVolumeID reduces a Quobyte CSI volumeHandle (e.g. "<tenant>|<volume>")
-// to the bare volume id.
+// NormalizeVolumeID strips the tenant prefix from a CSI volumeHandle ("<tenant>|<volume>").
 func NormalizeVolumeID(handle string) string {
 	if i := strings.LastIndex(handle, "|"); i >= 0 {
 		handle = handle[i+1:]
@@ -32,10 +31,7 @@ func NormalizeVolumeID(handle string) string {
 	return handle
 }
 
-// ResolveClaim resolves namespace/claim to a Quobyte volume. It returns nil
-// (and no error) when the claim does not exist, is unbound, or is not backed by
-// a Quobyte StorageClass. Reads go through an uncached reader so the operator
-// only needs `get` on PVCs, PVs and StorageClasses.
+// ResolveClaim returns nil when the claim is missing, unbound or not on a Quobyte StorageClass.
 func ResolveClaim(ctx context.Context, r client.Reader, namespace, claim string) (*ResolvedVolume, error) {
 	var pvc corev1.PersistentVolumeClaim
 	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: claim}, &pvc); err != nil {

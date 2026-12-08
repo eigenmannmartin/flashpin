@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Build the operator image, import it into k3s and install the Helm chart.
-#   usage: hack/deploy-operator.sh fake|quobyte
+# Build the image, import it into k3s and install the Helm chart: deploy-operator.sh fake|quobyte
 set -euo pipefail
 MODE="${1:?usage: $0 fake|quobyte}"
 NS=flashpin-system

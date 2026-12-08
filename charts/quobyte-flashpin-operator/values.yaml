@@ -4,17 +4,15 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Single replica by design: all state lives in the CRs, so an outage only
-# delays warm/cool decisions. Enable leader election before running more.
+# Single replica by design (all state is in the CRs); enable leader election before running more.
 leaderElection:
   enabled: false
 
 quobyte:
   # JSON-RPC management API, e.g. http://quobyte-api.quobyte.svc:7860
   apiURL: ""
-  # Use an existing Secret with keys `user` and `password` ...
+  # Existing Secret with keys `user` and `password`; if empty, the chart creates one from user/password.
   existingSecret: ""
-  # ... or let the chart create one.
   user: ""
   password: ""
 

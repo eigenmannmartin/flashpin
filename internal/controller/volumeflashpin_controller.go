@@ -26,10 +26,7 @@ import (
 
 const condPinSynced = "PinSynced"
 
-// VolumeFlashPinReconciler turns per-pod warm intent into FlashVolume warm
-// requests, labels the pin per warmed volume (the demand signal), mirrors
-// residency into the pin's status, and removes the pod's prewarm scheduling
-// gate once every warmable mount is resident (or the deadline passed).
+// VolumeFlashPinReconciler requests warm-up for a pod's volumes and releases its prewarm gate.
 type VolumeFlashPinReconciler struct {
 	client.Client
 	// APIReader reads PVCs/PVs/StorageClasses/Pods uncached (narrow RBAC, no informers).
@@ -132,9 +129,7 @@ func podOwner(pin *flashv1.VolumeFlashPin) string {
 	return ""
 }
 
-// requestWarm creates the FlashVolume if missing and extends warmGraceUntil.
-// The bump is coarse (only when it moves by more than a slack) so the pin and
-// volume controllers cannot ping-pong on status updates.
+// requestWarm creates the FlashVolume if missing and extends warmGraceUntil (coarsely, to avoid ping-pong).
 func (r *VolumeFlashPinReconciler) requestWarm(ctx context.Context, vol string, now time.Time) (*flashv1.FlashVolume, error) {
 	var fv flashv1.FlashVolume
 	err := r.Get(ctx, types.NamespacedName{Name: vol}, &fv)
@@ -200,10 +195,7 @@ func (r *VolumeFlashPinReconciler) patchStatus(ctx context.Context, orig, pin *f
 	return nil
 }
 
-// reconcileGate holds the pod's prewarm gate until every mount is done warming,
-// then removes it. A claim that never resolves (NotPinned) or is TooLarge does
-// not count as warming, so a typo cannot strand the pod; a deadline
-// force-releases a stuck warm.
+// reconcileGate removes the pod's prewarm gate once no mount is still warming, or at the deadline.
 func (r *VolumeFlashPinReconciler) reconcileGate(ctx context.Context, pin *flashv1.VolumeFlashPin, podName string, now time.Time) (time.Duration, error) {
 	if pin.Status.GateReleased {
 		return r.Config.PinResync, nil
@@ -240,8 +232,7 @@ func (r *VolumeFlashPinReconciler) reconcileGate(ctx context.Context, pin *flash
 	return r.Config.PinResync, nil
 }
 
-// releaseGate removes the prewarm scheduling gate (idempotent). Kubernetes only
-// allows removing gates, so this is a one-way handoff to the scheduler.
+// releaseGate removes the prewarm scheduling gate; gates can only be removed, so this is one-way.
 func (r *VolumeFlashPinReconciler) releaseGate(ctx context.Context, namespace, podName string) (bool, error) {
 	var pod corev1.Pod
 	if err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: podName}, &pod); err != nil {
@@ -285,8 +276,7 @@ func (r *VolumeFlashPinReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Now == nil {
 		r.Now = time.Now
 	}
-	// A FlashVolume changing phase/progress refreshes every pin that labels it,
-	// so the gate is released the moment a volume turns Resident.
+	// A FlashVolume turning Resident releases the gate of every pin that labels it.
 	volumeToPins := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
 		var pins flashv1.VolumeFlashPinList
 		if err := mgr.GetClient().List(ctx, &pins, client.MatchingLabels{flashv1.PinVolumeLabel(o.GetName()): "true"}); err != nil {
@@ -300,8 +290,7 @@ func (r *VolumeFlashPinReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&flashv1.VolumeFlashPin{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		// Wake pins on transitions that matter for the gate; progress-only
-		// updates are picked up on the pin's resync.
+		// Progress-only updates are picked up on the pin's resync.
 		Watches(&flashv1.FlashVolume{}, volumeToPins, builder.WithPredicates(predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				o, n := e.ObjectOld.(*flashv1.FlashVolume), e.ObjectNew.(*flashv1.FlashVolume)

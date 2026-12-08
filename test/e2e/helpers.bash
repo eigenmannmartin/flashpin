@@ -1,14 +1,4 @@
-# Shared helpers for the e2e bats suite.
-#
-# Environment:
-#   QUOBYTE_URL       Quobyte JSON-RPC endpoint. If unset, the ClusterIP of
-#                     svc/$QUOBYTE_SVC in $QUOBYTE_NAMESPACE is used.
-#   QUOBYTE_SVC       quobyte-api (real) or fakequobyte (fake mode)
-#   QUOBYTE_NAMESPACE quobyte (real) or flashpin-system (fake mode)
-#   QUOBYTE_USER / QUOBYTE_PASSWORD   default admin / quobyte
-#   QUOBYTE_TENANT    tenant used for test volumes (default flashpin-e2e)
-#   E2E_NS            namespace for test workloads (default flashpin-e2e)
-#   WARM_TIMEOUT      seconds to wait for a volume to become Resident
+# e2e helpers. Override via env: QUOBYTE_URL, QUOBYTE_SVC, QUOBYTE_NAMESPACE, QUOBYTE_USER, QUOBYTE_PASSWORD, QUOBYTE_TENANT, E2E_NS, WARM_TIMEOUT.
 
 : "${QUOBYTE_SVC:=quobyte-api}"
 : "${QUOBYTE_NAMESPACE:=quobyte}"
@@ -19,8 +9,7 @@
 : "${WARM_TIMEOUT:=300}"
 PREWARM_GATE="hpc.unisg.ch/prewarm"
 
-# resolve_quobyte_url: use the Service ClusterIP, reachable from a k3s node.
-# (No kubectl port-forward: it exits on the first refused connection.)
+# resolve_quobyte_url: default to the Service ClusterIP, reachable from a k3s node.
 resolve_quobyte_url() {
   if [[ -n "${QUOBYTE_URL:-}" ]]; then return 0; fi
   local ip
@@ -66,8 +55,7 @@ has_label() {
     jq -e --arg k "$2" --arg v "$3" '[(.result.label // .result.labels // [])[] | select(.name==$k and .value==$v)] | length > 0' >/dev/null
 }
 
-# quobyte_claim <claim> <volume-uuid>: StorageClass + static PV + bound PVC.
-# No CSI driver is needed: the operator only reads these objects.
+# quobyte_claim <claim> <volume-uuid>: StorageClass + static PV + bound PVC (no CSI driver needed).
 quobyte_claim() {
   kubectl apply -f - <<EOF
 apiVersion: storage.k8s.io/v1
@@ -105,9 +93,7 @@ spec:
 EOF
 }
 
-# gated_pod <name>: a pod held by the prewarm gate (plus an unrelated gate
-# that must survive). It does not mount the PVC, so it can run in CI without
-# the Quobyte CSI driver.
+# gated_pod <name>: pod held by the prewarm gate plus an unrelated gate that must survive.
 gated_pod() {
   kubectl apply -f - <<EOF
 apiVersion: v1

@@ -22,10 +22,6 @@ const (
 	MountFailed    = "MigrationFailed" // FlashVolume gave up after max attempts
 )
 
-// ---------------------------------------------------------------------------
-// FlashVolume
-// ---------------------------------------------------------------------------
-
 // FlashVolumeSpec identifies the Quobyte volume under flash management.
 type FlashVolumeSpec struct {
 	// Resolved Quobyte volume id (also the object name).
@@ -68,8 +64,7 @@ type FlashVolumeStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// FlashVolume is the operator-managed record of one Quobyte volume under
-// flash management. Created by the operator from a VolumeFlashPin.
+// FlashVolume records one Quobyte volume under flash management; the operator creates it from a pin.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -93,10 +88,6 @@ type FlashVolumeList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []FlashVolume `json:"items"`
 }
-
-// ---------------------------------------------------------------------------
-// VolumeFlashPin
-// ---------------------------------------------------------------------------
 
 // VolumeFlashPinSpec lists the pod's PVC-backed claims to pre-warm.
 type VolumeFlashPinSpec struct {
@@ -125,8 +116,7 @@ type VolumeFlashPinStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// VolumeFlashPin is per-pod flash warm intent. It must be owner-referenced to
-// a Pod (it is garbage-collected with it).
+// VolumeFlashPin is per-pod warm intent; it must be owned by a Pod and is garbage-collected with it.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -154,8 +144,7 @@ func init() {
 	SchemeBuilder.Register(&FlashVolume{}, &FlashVolumeList{}, &VolumeFlashPin{}, &VolumeFlashPinList{})
 }
 
-// PinVolumeLabel is the label key a pin carries for each volume it warms; the
-// FlashVolume controller counts pins by this selector (the demand signal).
+// PinVolumeLabel is the label a pin carries per warmed volume; counting it gives the demand.
 func PinVolumeLabel(volumeID string) string {
 	return GroupVersion.Group + "/vol-" + volumeID
 }

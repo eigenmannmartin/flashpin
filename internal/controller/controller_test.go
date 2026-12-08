@@ -1,5 +1,8 @@
 package controller
 
+// Use-case tests, told from the two sides the operator serves: the researcher
+// whose job waits on the prewarm gate, and the admin whose SSD tier it manages.
+
 import (
 	"context"
 	"net/http/httptest"
@@ -23,11 +26,16 @@ import (
 )
 
 const (
-	ns  = "team-a"
-	vol = "11111111-2222-4333-8444-555555555555"
+	ns      = "team-a"
+	volA    = "aaaaaaaa-2222-4333-8444-555555555555"
+	volB    = "bbbbbbbb-2222-4333-8444-555555555555"
+	gate    = "hpc.unisg.ch/prewarm"
+	grace   = time.Hour
+	timeout = 15 * time.Minute // gate deadline
 )
 
-type env struct {
+// world is a cluster with a Quobyte backend and both controllers, on a fake clock.
+type world struct {
 	t    *testing.T
 	c    client.Client
 	qb   *fakequobyte.Server
@@ -36,276 +44,433 @@ type env struct {
 	pinr *VolumeFlashPinReconciler
 }
 
-func newEnv(t *testing.T, objs ...client.Object) *env {
+func newWorld(t *testing.T) *world {
 	t.Helper()
 	s := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(s)
 	_ = flashv1.AddToScheme(s)
-	c := fake.NewClientBuilder().WithScheme(s).
+	w := &world{t: t, qb: fakequobyte.New(), now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	w.c = fake.NewClientBuilder().WithScheme(s).
 		WithStatusSubresource(&flashv1.FlashVolume{}, &flashv1.VolumeFlashPin{}).
-		WithObjects(objs...).Build()
-	qb := fakequobyte.New()
-	srv := httptest.NewServer(qb)
+		WithObjects(
+			&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "quobyte"}, Provisioner: QuobyteCSIDriver},
+			&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "local"}, Provisioner: "example.com/local"},
+		).Build()
+	srv := httptest.NewServer(w.qb)
 	t.Cleanup(srv.Close)
-	e := &env{t: t, c: c, qb: qb, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	cfg := DefaultConfig()
-	cfg.WarmGrace = time.Hour
-	cfg.GateDeadline = 15 * time.Minute
-	clock := func() time.Time { return e.now }
-	e.fvr = &FlashVolumeReconciler{Client: c, Quobyte: quobyte.New(srv.URL, "admin", "quobyte"), Config: cfg, Now: clock}
-	e.pinr = &VolumeFlashPinReconciler{Client: c, APIReader: c, Config: cfg, Now: clock}
-	return e
+	cfg.WarmGrace, cfg.GateDeadline = grace, timeout
+	clock := func() time.Time { return w.now }
+	w.fvr = &FlashVolumeReconciler{Client: w.c, Quobyte: quobyte.New(srv.URL, "admin", "quobyte"), Config: cfg, Now: clock}
+	w.pinr = &VolumeFlashPinReconciler{Client: w.c, APIReader: w.c, Config: cfg, Now: clock}
+	return w
 }
 
-func (e *env) reconcileFV() *flashv1.FlashVolume {
-	e.t.Helper()
-	if _, err := e.fvr.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: vol}}); err != nil {
-		e.t.Fatalf("flashvolume reconcile: %v", err)
-	}
-	var fv flashv1.FlashVolume
-	if err := e.c.Get(context.Background(), client.ObjectKey{Name: vol}, &fv); err != nil {
-		e.t.Fatalf("get flashvolume: %v", err)
-	}
-	return &fv
-}
-
-func (e *env) reconcilePin(name string) *flashv1.VolumeFlashPin {
-	e.t.Helper()
-	if _, err := e.pinr.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: name}}); err != nil {
-		e.t.Fatalf("pin reconcile: %v", err)
-	}
-	var pin flashv1.VolumeFlashPin
-	if err := e.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &pin); err != nil {
-		e.t.Fatalf("get pin: %v", err)
-	}
-	return &pin
-}
-
-func (e *env) gates(pod string) []corev1.PodSchedulingGate {
-	var p corev1.Pod
-	if err := e.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: pod}, &p); err != nil {
-		e.t.Fatalf("get pod: %v", err)
-	}
-	return p.Spec.SchedulingGates
-}
-
-// quobyteClaim returns SC + PV + bound PVC backed by vol.
-func quobyteClaim(claim string, size string) []client.Object {
-	sc := "quobyte"
-	return []client.Object{
-		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: sc}, Provisioner: QuobyteCSIDriver},
-		&corev1.PersistentVolume{
-			ObjectMeta: metav1.ObjectMeta{Name: "pv-" + claim},
-			Spec: corev1.PersistentVolumeSpec{
-				Capacity:               corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)},
-				PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: QuobyteCSIDriver, VolumeHandle: "tenant-x|" + vol}},
-			},
-		},
-		&corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: claim},
-			Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &sc, VolumeName: "pv-" + claim},
-		},
-	}
-}
-
-func gatedPod(name string) *corev1.Pod {
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: "pod-uid-" + "x"},
-		Spec: corev1.PodSpec{
-			SchedulingGates: []corev1.PodSchedulingGate{{Name: "other/gate"}, {Name: "hpc.unisg.ch/prewarm"}},
-			Containers:      []corev1.Container{{Name: "c", Image: "pause"}},
-		},
-	}
-}
-
-func pinFor(name, pod string, created time.Time, claims ...string) *flashv1.VolumeFlashPin {
-	p := &flashv1.VolumeFlashPin{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, CreationTimestamp: metav1.NewTime(created)},
-		Spec:       flashv1.VolumeFlashPinSpec{ClaimNames: claims},
-	}
-	if pod != "" {
-		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: pod, UID: "pod-uid-x"}}
-	}
-	return p
-}
-
-func cond(conds []metav1.Condition, t string) *metav1.Condition {
-	return meta.FindStatusCondition(conds, t)
-}
-
-func TestNormalizeVolumeID(t *testing.T) {
-	for in, want := range map[string]string{"abc": "abc", "tenant|abc": "abc", "reg/abc": "abc", "t|": ""} {
-		if got := NormalizeVolumeID(in); got != want {
-			t.Errorf("NormalizeVolumeID(%q)=%q want %q", in, got, want)
+func (w *world) create(objs ...client.Object) {
+	w.t.Helper()
+	for _, o := range objs {
+		if err := w.c.Create(context.Background(), o); err != nil {
+			w.t.Fatalf("create %T: %v", o, err)
 		}
 	}
 }
 
-func TestPinWithoutPodOwnerIsNotHonoured(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), pinFor("p", "", e0(), "data"))...)
-	pin := e.reconcilePin("p")
-	if c := cond(pin.Status.Conditions, condPinSynced); c == nil || c.Reason != "NoPodOwner" {
-		t.Fatalf("want NoPodOwner condition, got %+v", c)
+// claim creates a bound PVC in the given storage class, backed by a Quobyte volume.
+func (w *world) claim(name, class, volumeID, size string) {
+	w.create(
+		&corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: "pv-" + name},
+			Spec: corev1.PersistentVolumeSpec{
+				Capacity:               corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)},
+				PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: QuobyteCSIDriver, VolumeHandle: "tenant|" + volumeID}},
+			},
+		},
+		&corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &class, VolumeName: "pv-" + name},
+		},
+	)
+}
+
+// submitJob creates a gated pod and the pin Kyverno would mint for it.
+func (w *world) submitJob(name string, claims ...string) {
+	w.create(
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			Spec: corev1.PodSpec{
+				SchedulingGates: []corev1.PodSchedulingGate{{Name: "other/gate"}, {Name: gate}},
+				Containers:      []corev1.Container{{Name: "c", Image: "pause"}},
+			},
+		},
+		&flashv1.VolumeFlashPin{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: ns, Name: name, CreationTimestamp: metav1.NewTime(w.now),
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: "uid"}},
+			},
+			Spec: flashv1.VolumeFlashPinSpec{ClaimNames: claims},
+		},
+	)
+}
+
+// finishJob deletes the pod; its pin goes with it (owner-reference GC).
+func (w *world) finishJob(name string) {
+	w.t.Helper()
+	meta := metav1.ObjectMeta{Namespace: ns, Name: name}
+	for _, o := range []client.Object{&corev1.Pod{ObjectMeta: meta}, &flashv1.VolumeFlashPin{ObjectMeta: meta}} {
+		if err := w.c.Delete(context.Background(), o); err != nil {
+			w.t.Fatalf("delete %T: %v", o, err)
+		}
+	}
+}
+
+// step reconciles every pin and every volume once; it returns the last error.
+func (w *world) step() error {
+	ctx := context.Background()
+	var last error
+	var pins flashv1.VolumeFlashPinList
+	_ = w.c.List(ctx, &pins)
+	for _, p := range pins.Items {
+		if _, err := w.pinr.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&p)}); err != nil {
+			last = err
+		}
 	}
 	var fvs flashv1.FlashVolumeList
-	_ = e.c.List(context.Background(), &fvs)
-	if len(fvs.Items) != 0 {
-		t.Fatalf("no FlashVolume expected, got %d", len(fvs.Items))
+	_ = w.c.List(ctx, &fvs)
+	for _, fv := range fvs.Items {
+		if _, err := w.fvr.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&fv)}); err != nil {
+			last = err
+		}
+	}
+	return last
+}
+
+// settle lets the system run long enough for any migration to finish.
+func (w *world) settle() error {
+	var err error
+	for i := 0; i < 8; i++ {
+		err = w.step()
+	}
+	return err
+}
+
+func (w *world) started(job string) bool {
+	w.t.Helper()
+	var p corev1.Pod
+	if err := w.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: job}, &p); err != nil {
+		w.t.Fatalf("get pod: %v", err)
+	}
+	for _, g := range p.Spec.SchedulingGates {
+		if g.Name == gate {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *world) onSSD(volumeID string) bool { return w.qb.Labels(volumeID)["tier"] == "ssd" }
+
+// volume returns the FlashVolume, or nil if there is none.
+func (w *world) volume(id string) *flashv1.FlashVolume {
+	var fv flashv1.FlashVolume
+	if err := w.c.Get(context.Background(), client.ObjectKey{Name: id}, &fv); err != nil {
+		return nil
+	}
+	return &fv
+}
+
+func (w *world) mountPhase(job string) string {
+	w.t.Helper()
+	var pin flashv1.VolumeFlashPin
+	if err := w.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: job}, &pin); err != nil || len(pin.Status.Mounts) == 0 {
+		w.t.Fatalf("pin %s has no mounts (err %v)", job, err)
+	}
+	return pin.Status.Mounts[0].Phase
+}
+
+func reason(fv *flashv1.FlashVolume) string {
+	if c := meta.FindStatusCondition(fv.Status.Conditions, condFlashSync); c != nil {
+		return c.Reason
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Researcher: "my job starts with its data already on SSD, and always starts"
+// ---------------------------------------------------------------------------
+
+func TestJobStartsOnceItsVolumeIsOnSSD(t *testing.T) {
+	w := newWorld(t)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("job", "data")
+
+	_ = w.step()
+	if w.started("job") {
+		t.Fatal("job must wait while its volume is still migrating")
+	}
+
+	_ = w.settle()
+	if !w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseResident {
+		t.Fatalf("volume should be SSD-resident, got %+v", w.volume(volA).Status)
+	}
+	if !w.started("job") {
+		t.Fatal("job should start once its volume is on SSD")
+	}
+	var pod corev1.Pod
+	_ = w.c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "job"}, &pod)
+	if g := pod.Spec.SchedulingGates; len(g) != 1 || g[0].Name != "other/gate" {
+		t.Fatalf("gates owned by others must be left alone, got %v", g)
 	}
 }
 
-func e0() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
+func TestJobWithSeveralVolumesWaitsForAllOfThem(t *testing.T) {
+	w := newWorld(t)
+	w.claim("warm", "quobyte", volA, "1Gi")
+	w.claim("cold", "quobyte", volB, "1Gi")
+	w.submitJob("earlier", "warm")
+	_ = w.settle() // volA is already resident
 
-func TestFullWarmCycleReleasesGateAndCools(t *testing.T) {
-	objs := append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))
-	e := newEnv(t, objs...)
+	w.submitJob("job", "warm", "cold")
+	_ = w.step()
+	if w.started("job") {
+		t.Fatal("job must wait for its second volume")
+	}
+	_ = w.settle()
+	if !w.started("job") || !w.onSSD(volB) {
+		t.Fatal("job should start once both volumes are on SSD")
+	}
+}
 
-	// Pin creates the FlashVolume with a warm request and labels itself.
-	pin := e.reconcilePin("p")
-	if pin.Labels[flashv1.PinVolumeLabel(vol)] != "true" {
-		t.Fatalf("pin not labelled: %v", pin.Labels)
+func TestJobIsNeverStranded(t *testing.T) {
+	t.Run("claim does not exist (typo)", func(t *testing.T) {
+		w := newWorld(t)
+		w.submitJob("job", "typo")
+		_ = w.step()
+		if !w.started("job") || w.mountPhase("job") != flashv1.MountNotPinned {
+			t.Fatalf("job should start right away, mount %q", w.mountPhase("job"))
+		}
+	})
+
+	t.Run("claim is not on Quobyte storage", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("scratch", "local", volA, "1Gi")
+		w.submitJob("job", "scratch")
+		_ = w.step()
+		if !w.started("job") || w.volume(volA) != nil {
+			t.Fatal("job should start right away and nothing should be warmed")
+		}
+	})
+
+	t.Run("volume is larger than the flash size cap", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("huge", "quobyte", volA, "20Ti")
+		w.submitJob("job", "huge")
+		_ = w.settle()
+		if !w.started("job") || w.onSSD(volA) || w.mountPhase("job") != flashv1.MountTooLarge {
+			t.Fatalf("job should start without warming the volume, mount %q", w.mountPhase("job"))
+		}
+	})
+
+	t.Run("migration keeps failing", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		for i := 0; i < 12; i++ {
+			w.qb.DropLabel(volA, "tier") // placement never sticks
+			_ = w.step()
+		}
+		if got := reason(w.volume(volA)); got != "MigrationFailed" {
+			t.Fatalf("volume should report MigrationFailed, got %q", got)
+		}
+		if !w.started("job") {
+			t.Fatal("job should start once the migration is given up, without waiting for the deadline")
+		}
+	})
+
+	t.Run("warm-up takes longer than the deadline", func(t *testing.T) {
+		w := newWorld(t)
+		w.qb.StepsToFinish = 1000
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.settle()
+		if w.started("job") {
+			t.Fatal("job must wait before the deadline")
+		}
+		w.now = w.now.Add(timeout + time.Minute)
+		_ = w.step()
+		if !w.started("job") {
+			t.Fatal("job should start at the deadline")
+		}
+	})
+
+	t.Run("Quobyte is down", func(t *testing.T) {
+		w := newWorld(t)
+		w.qb.SetDown(true)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.settle()
+		w.now = w.now.Add(timeout + time.Minute)
+		_ = w.step()
+		if !w.started("job") {
+			t.Fatal("job should start at the deadline even if Quobyte is unreachable")
+		}
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Admin: "SSD is used exactly as long as jobs need it, and never by accident"
+// ---------------------------------------------------------------------------
+
+func TestVolumeStaysOnSSDWhileAnyJobUsesIt(t *testing.T) {
+	w := newWorld(t)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("job-1", "data")
+	w.submitJob("job-2", "data")
+	_ = w.settle()
+
+	w.finishJob("job-1")
+	w.now = w.now.Add(48 * time.Hour) // far beyond the grace period
+	_ = w.settle()
+	if !w.onSSD(volA) || w.volume(volA).Status.PinCount != 1 {
+		t.Fatalf("volume must stay on SSD for the remaining job, got %+v", w.volume(volA).Status)
 	}
-	if len(pin.Status.Mounts) != 1 || pin.Status.Mounts[0].Phase != "Promoting" || pin.Status.Mounts[0].Volume != vol {
-		t.Fatalf("unexpected mounts %+v", pin.Status.Mounts)
-	}
-	if pin.Status.GateReleased || len(e.gates("job-0")) != 2 {
-		t.Fatal("gate must be held while warming")
+}
+
+func TestVolumeCoolsDownAfterTheGracePeriod(t *testing.T) {
+	w := newWorld(t)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("job", "data")
+	_ = w.settle()
+	w.finishJob("job")
+
+	w.now = w.now.Add(grace / 2)
+	_ = w.settle()
+	if !w.onSSD(volA) {
+		t.Fatal("volume should stay warm during the grace period")
 	}
 
-	// FlashVolume promotes: label set, task issued.
-	fv := e.reconcileFV()
-	if !fv.Status.Pinned || fv.Status.Phase != flashv1.PhasePromoting || fv.Status.WarmTaskID == "" {
-		t.Fatalf("expected promoting, got %+v", fv.Status)
+	w.now = w.now.Add(grace)
+	_ = w.settle()
+	if w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseCold {
+		t.Fatalf("volume should be taken off SSD after the grace period, got %+v", w.volume(volA).Status)
 	}
-	if e.qb.Labels(vol)["tier"] != "ssd" {
-		t.Fatalf("placement label not set: %v", e.qb.Labels(vol))
-	}
+}
 
-	// Track progress until Resident (fake finishes after 2 RUNNING polls).
-	for i := 0; i < 5 && fv.Status.Phase != flashv1.PhaseResident; i++ {
-		fv = e.reconcileFV()
-	}
-	if fv.Status.Phase != flashv1.PhaseResident || fv.Status.PinCount != 1 {
-		t.Fatalf("expected resident with 1 pin, got %+v", fv.Status)
-	}
+func TestNextJobReusesAVolumeThatIsStillWarm(t *testing.T) {
+	w := newWorld(t)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("first", "data")
+	_ = w.settle()
+	w.finishJob("first")
 
-	// Pin mirrors residency and releases only the prewarm gate.
-	pin = e.reconcilePin("p")
-	if !pin.Status.GateReleased {
-		t.Fatal("gate should be released once resident")
+	w.now = w.now.Add(grace / 2)
+	w.submitJob("second", "data")
+	_ = w.step()
+	if !w.started("second") {
+		t.Fatal("job should start immediately on a volume that is still warm")
 	}
-	if g := e.gates("job-0"); len(g) != 1 || g[0].Name != "other/gate" {
-		t.Fatalf("only the prewarm gate must be removed, got %v", g)
+	if n := w.qb.CallCount("createTask"); n != 1 {
+		t.Fatalf("no second migration expected, got %d", n)
 	}
+}
 
-	// Pod gone -> pin GC'd. Still within grace: held.
-	if err := e.c.Delete(context.Background(), pin); err != nil {
+func TestNothingMovesToSSDWithoutAJobAskingForIt(t *testing.T) {
+	t.Run("FlashVolume without a warm request stays cold", func(t *testing.T) {
+		w := newWorld(t)
+		w.create(&flashv1.FlashVolume{ObjectMeta: metav1.ObjectMeta{Name: volA}, Spec: flashv1.FlashVolumeSpec{QuobyteVolumeID: volA}})
+		_ = w.settle()
+		if w.onSSD(volA) || w.qb.CallCount("createTask") != 0 || w.volume(volA).Status.Phase != flashv1.PhaseCold {
+			t.Fatalf("volume must stay cold, got %+v", w.volume(volA).Status)
+		}
+	})
+
+	t.Run("pin that is not owned by a pod is ignored", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.create(&flashv1.VolumeFlashPin{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "forged"},
+			Spec:       flashv1.VolumeFlashPinSpec{ClaimNames: []string{"data"}},
+		})
+		_ = w.settle()
+		if w.onSSD(volA) || w.volume(volA) != nil {
+			t.Fatal("a pin without a pod must not be able to hold SSD capacity")
+		}
+	})
+}
+
+func TestSSDPlacementIsRepaired(t *testing.T) {
+	t.Run("placement label removed behind the operator's back", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.settle()
+
+		w.qb.DropLabel(volA, "tier")
+		w.now = w.now.Add(10 * time.Minute) // past the re-verify interval
+		_ = w.settle()
+		if !w.onSSD(volA) || w.volume(volA).Status.Phase != flashv1.PhaseResident || w.qb.CallCount("createTask") != 2 {
+			t.Fatalf("placement should be re-applied and re-enforced, got %+v", w.volume(volA).Status)
+		}
+	})
+
+	t.Run("migration task lost mid-flight", func(t *testing.T) {
+		w := newWorld(t)
+		w.claim("data", "quobyte", volA, "1Gi")
+		w.submitJob("job", "data")
+		_ = w.step()
+
+		w.qb.ForgetTasks()
+		_ = w.settle()
+		if w.volume(volA).Status.Phase != flashv1.PhaseResident || w.qb.CallCount("createTask") != 2 || !w.started("job") {
+			t.Fatalf("migration should be re-issued and complete, got %+v", w.volume(volA).Status)
+		}
+	})
+}
+
+func TestDeletingAFlashVolumeTakesTheVolumeOffSSD(t *testing.T) {
+	w := newWorld(t)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("job", "data")
+	_ = w.settle()
+	w.finishJob("job")
+
+	if err := w.c.Delete(context.Background(), w.volume(volA)); err != nil {
 		t.Fatal(err)
 	}
-	e.now = e.now.Add(30 * time.Minute)
-	if fv = e.reconcileFV(); !fv.Status.Pinned || fv.Status.PinCount != 0 {
-		t.Fatalf("must hold during warm grace, got %+v", fv.Status)
-	}
-	// Grace expired -> cooled, label removed.
-	e.now = e.now.Add(time.Hour)
-	fv = e.reconcileFV()
-	if fv.Status.Pinned || fv.Status.Phase != flashv1.PhaseCold {
-		t.Fatalf("expected cold, got %+v", fv.Status)
-	}
-	if _, ok := e.qb.Labels(vol)["tier"]; ok {
-		t.Fatal("placement label should be removed")
+	_ = w.step()
+	if w.onSSD(volA) || w.volume(volA) != nil {
+		t.Fatal("deleting the FlashVolume must remove the SSD placement first")
 	}
 }
 
-func TestLivePinHoldsPastGrace(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))...)
-	e.reconcilePin("p")
-	e.reconcileFV()
-	e.now = e.now.Add(48 * time.Hour) // way past grace, but the pin still exists
-	if fv := e.reconcileFV(); !fv.Status.Pinned {
-		t.Fatalf("a live pin must hold the volume, got %+v", fv.Status)
+func TestQuobyteOutageIsReportedAndRecoveredFrom(t *testing.T) {
+	w := newWorld(t)
+	w.qb.SetDown(true)
+	w.claim("data", "quobyte", volA, "1Gi")
+	w.submitJob("job", "data")
+
+	if err := w.settle(); err == nil {
+		t.Fatal("the failure should be returned so the reconcile is retried")
+	}
+	if fv := w.volume(volA); reason(fv) != "PromoteFailed" || fv.Status.Pinned {
+		t.Fatalf("volume should report PromoteFailed and not claim to be pinned, got %+v", fv.Status)
+	}
+
+	w.qb.SetDown(false)
+	if err := w.settle(); err != nil || !w.started("job") || !w.onSSD(volA) {
+		t.Fatalf("should recover once Quobyte is back (err %v)", err)
 	}
 }
 
-func TestUnresolvableClaimReleasesGateImmediately(t *testing.T) {
-	e := newEnv(t, gatedPod("job-0"), pinFor("p", "job-0", e0(), "typo"))
-	pin := e.reconcilePin("p")
-	if !pin.Status.GateReleased || pin.Status.Mounts[0].Phase != flashv1.MountNotPinned {
-		t.Fatalf("typo'd claim must not strand the pod: %+v", pin.Status)
+func TestSettingsComeFromTheEnvironment(t *testing.T) {
+	t.Setenv("FLASH_PLACEMENT_LABEL_VALUE", "nvme")
+	t.Setenv("FLASH_WARM_GRACE_SECONDS", "60")
+	cfg, err := ConfigFromEnv()
+	if err != nil || cfg.PlacementLabelValue != "nvme" || cfg.WarmGrace != time.Minute || cfg.GateDeadline != DefaultConfig().GateDeadline {
+		t.Fatalf("overrides should apply on top of defaults, got %+v (err %v)", cfg, err)
 	}
-	if c := cond(pin.Status.Conditions, condPinSynced); c == nil || c.Reason != "NoWarmableVolumes" {
-		t.Fatalf("want NoWarmableVolumes, got %+v", c)
-	}
-}
 
-func TestTooLargeVolumeIsNotWarmed(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("big", "20Ti"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "big"))...)
-	pin := e.reconcilePin("p")
-	if pin.Status.Mounts[0].Phase != flashv1.MountTooLarge || !pin.Status.GateReleased {
-		t.Fatalf("expected TooLarge + released, got %+v", pin.Status)
-	}
-}
-
-func TestGateDeadlineForceReleases(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))...)
-	if pin := e.reconcilePin("p"); pin.Status.GateReleased {
-		t.Fatal("must hold before the deadline")
-	}
-	e.now = e.now.Add(16 * time.Minute)
-	if pin := e.reconcilePin("p"); !pin.Status.GateReleased {
-		t.Fatal("deadline must force-release the gate")
-	}
-}
-
-func TestResidencyRegressionReenforces(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))...)
-	e.reconcilePin("p")
-	fv := e.reconcileFV()
-	for i := 0; i < 5 && fv.Status.Phase != flashv1.PhaseResident; i++ {
-		fv = e.reconcileFV()
-	}
-	firstTask := fv.Status.WarmTaskID
-	e.qb.DropLabel(vol, "tier")
-	e.now = e.now.Add(10 * time.Minute) // past reverify interval
-	fv = e.reconcileFV()
-	if fv.Status.Phase != flashv1.PhasePromoting || fv.Status.WarmTaskID == firstTask || e.qb.Labels(vol)["tier"] != "ssd" {
-		t.Fatalf("regression should re-apply label and re-enforce, got %+v", fv.Status)
-	}
-}
-
-func TestMigrationFailedAfterMaxAttemptsReleasesGate(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))...)
-	e.pinr.Config.MaxWarmAttempts, e.fvr.Config.MaxWarmAttempts = 2, 2
-	e.reconcilePin("p")
-	e.reconcileFV()
-	// Label keeps vanishing: every finished task fails verification.
-	var fv *flashv1.FlashVolume
-	for i := 0; i < 10; i++ {
-		e.qb.DropLabel(vol, "tier")
-		fv = e.reconcileFV()
-	}
-	if c := cond(fv.Status.Conditions, condFlashSync); c == nil || c.Reason != "MigrationFailed" {
-		t.Fatalf("want MigrationFailed, got %+v", fv.Status)
-	}
-	if pin := e.reconcilePin("p"); !pin.Status.GateReleased || pin.Status.Mounts[0].Phase != flashv1.MountFailed {
-		t.Fatalf("failed migration must release the gate, got %+v", pin.Status)
-	}
-}
-
-func TestDeleteRemovesPlacement(t *testing.T) {
-	e := newEnv(t, append(quobyteClaim("data", "1Gi"), gatedPod("job-0"), pinFor("p", "job-0", e0(), "data"))...)
-	e.reconcilePin("p")
-	fv := e.reconcileFV()
-	if err := e.c.Delete(context.Background(), fv); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.fvr.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: vol}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := e.qb.Labels(vol)["tier"]; ok {
-		t.Fatal("finalizer must remove the placement label")
-	}
-	if err := e.c.Get(context.Background(), client.ObjectKey{Name: vol}, fv); err == nil {
-		t.Fatal("FlashVolume should be gone after finalizer")
+	t.Setenv("FLASH_GATE_DEADLINE_SECONDS", "soon")
+	if _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("an invalid value must stop the operator at startup instead of being ignored")
 	}
 }

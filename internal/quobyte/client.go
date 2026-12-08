@@ -1,5 +1,4 @@
-// Package quobyte is a thin client for the Quobyte JSON-RPC management API,
-// limited to the calls the flash pre-warm controller needs.
+// Package quobyte is a minimal client for the Quobyte JSON-RPC management API.
 package quobyte
 
 import (
@@ -150,8 +149,7 @@ func (c *Client) HasPlacement(ctx context.Context, volumeID, key, value string) 
 	return false, nil
 }
 
-// EnforcePlacement starts migrating the volume onto its placement devices and
-// returns the task id.
+// EnforcePlacement starts the migration onto the placement devices and returns the task id.
 func (c *Client) EnforcePlacement(ctx context.Context, volumeID string) (string, error) {
 	var res struct {
 		TaskID json.RawMessage `json:"task_id"`

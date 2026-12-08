@@ -1,7 +1,4 @@
-// Package v1alpha1 contains the flash pre-warm API types (group hpc.unisg.ch).
-//
-// The schema is wire-compatible with the CRDs shipped by the Python
-// runai-operator, so this operator can take over existing objects.
+// Package v1alpha1 holds the flash pre-warm API types, wire-compatible with the Python runai-operator CRDs.
 //
 // +kubebuilder:object:generate=true
 // +groupName=hpc.unisg.ch

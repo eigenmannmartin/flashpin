@@ -1,7 +1,4 @@
-// Package fakequobyte is a tiny in-memory stand-in for the Quobyte JSON-RPC
-// management API. It implements just enough (labels, ENFORCE_PLACEMENT tasks,
-// tenants, volumes) for unit tests and the fast e2e mode. The real-Quobyte e2e
-// job exercises the same suite against an actual cluster.
+// Package fakequobyte is an in-memory stand-in for the Quobyte JSON-RPC API, for unit tests and fast e2e.
 package fakequobyte
 
 import (
@@ -24,8 +21,7 @@ type task struct {
 	polls   int
 }
 
-// Server is an http.Handler. A task reports RUNNING for StepsToFinish polls
-// (advancing its success_fraction), then FINISHED.
+// Server reports a task as RUNNING for StepsToFinish polls, then FINISHED.
 type Server struct {
 	User, Password string
 	StepsToFinish  int
@@ -36,7 +32,8 @@ type Server struct {
 	tenants map[string]string // name -> id
 	volumes map[string]string // name -> uuid
 	seq     int
-	Calls   []string
+	calls   []string
+	down    bool
 }
 
 func New() *Server {
@@ -57,6 +54,33 @@ func (s *Server) Labels(entityID string) map[string]string {
 	return out
 }
 
+// SetDown makes every request fail with HTTP 503 (simulated outage).
+func (s *Server) SetDown(down bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down = down
+}
+
+// ForgetTasks drops all tasks, as Quobyte does when it garbage-collects them.
+func (s *Server) ForgetTasks() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tasks = map[string]*task{}
+}
+
+// CallCount returns how often a JSON-RPC method was called.
+func (s *Server) CallCount(method string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.calls {
+		if c == method {
+			n++
+		}
+	}
+	return n
+}
+
 // DropLabel simulates an out-of-band label removal (residency regression).
 func (s *Server) DropLabel(entityID, name string) {
 	s.mu.Lock()
@@ -72,6 +96,13 @@ func (s *Server) nextID(prefix string) string {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if u, p, ok := r.BasicAuth(); !ok || u != s.User || p != s.Password {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	down := s.down
+	s.mu.Unlock()
+	if down {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	var req struct {
@@ -102,7 +133,7 @@ type rpcError struct {
 func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Calls = append(s.Calls, method)
+	s.calls = append(s.calls, method)
 	switch method {
 	case "setLabels", "deleteLabels":
 		var p struct {
@@ -135,7 +166,8 @@ func (s *Server) dispatch(method string, raw json.RawMessage) (any, *rpcError) {
 			Volumes []string `json:"restrict_to_volumes"`
 		}
 		_ = json.Unmarshal(raw, &p)
-		id := fmt.Sprintf("%d", 1000+len(s.tasks))
+		s.seq++
+		id := fmt.Sprintf("%d", 1000+s.seq)
 		s.tasks[id] = &task{volumes: p.Volumes}
 		return map[string]any{"task_id": id}, nil
 	case "getTaskList":

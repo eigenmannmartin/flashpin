@@ -1,6 +1,4 @@
-# Minimal single-node Quobyte for CI (quobyte-cluster chart).
-# Every StatefulSet/Deployment has required pod anti-affinity per hostname,
-# so one replica per service is the maximum on a single node.
+# Single-node Quobyte for CI: the chart's anti-affinity allows one replica per service per node.
 quobyte:
   storageclassRegistry: local-path   # k3s default storage class
   replicas:

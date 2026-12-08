@@ -36,9 +36,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          FlashVolume is the operator-managed record of one Quobyte volume under
-          flash management. Created by the operator from a VolumeFlashPin.
+        description: FlashVolume records one Quobyte volume under flash management;
+          the operator creates it from a pin.
         properties:
           apiVersion:
             description: |-

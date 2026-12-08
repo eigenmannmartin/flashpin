@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# Install a minimal single-node Quobyte cluster into k3s for e2e tests.
-#
-# The quobyte-cluster chart bootstraps only the registry device (on a PVC).
-# Metadata and data services use devices mounted on the host under
-# /var/lib/quobyte (hostPath, bidirectional propagation), so we provide
-# loop-backed filesystems there and register them with qmkdev.
+# Install a single-node Quobyte into k3s: chart + loop-backed metadata/data devices registered with qmkdev.
 set -euo pipefail
 NS="${QUOBYTE_NAMESPACE:-quobyte}"
 CHART="${QUOBYTE_CHART:-oci://quay.io/quobyte/charts/quobyte-cluster}"
@@ -55,8 +50,7 @@ helm upgrade --install quobyte "$CHART" --version "$CHART_VERSION" -n "$NS" \
   -f "$HERE/quobyte-values.yaml" --wait=false
 endlog
 
-# wait_pods <label-selector> <count>: wait until <count> pods exist, then Ready.
-# (kubectl wait fails immediately when nothing matches the selector yet.)
+# wait_pods <selector> <count>: kubectl wait fails if nothing matches yet, so wait for the pods to exist first.
 wait_pods() {
   timeout 600 bash -c "until [ \$(kubectl -n $NS get pod -l '$1' -o name | wc -l) -ge $2 ]; do sleep 3; done"
   kubectl -n "$NS" wait --for=condition=Ready pod -l "$1" --timeout=600s
@@ -70,9 +64,7 @@ kubectl -n "$NS" rollout status deploy/quobyte-api --timeout=600s
 kubectl -n "$NS" get pods -o wide
 endlog
 
-# 3. API access from the runner. On a k3s node the host can reach Service
-# ClusterIPs directly; kubectl port-forward is avoided because it exits on the
-# first refused connection (the API listens a few seconds after "Running").
+# 3. API access via ClusterIP (kubectl port-forward dies on the first refused connection).
 API="http://$(kubectl -n "$NS" get svc quobyte-api -o jsonpath='{.spec.clusterIP}'):7860"
 echo "Quobyte API: $API"
 qb() {
@@ -98,8 +90,7 @@ mkdev() { # <pod-label> <type> <path>
 }
 mkdev quobyte-meta METADATA "$DEV_ROOT/meta0"
 mkdev quobyte-data DATA "$DEV_ROOT/data0"
-# Services pick up new devices on their own; restart them if they have not
-# after a while (the devices live on the host, so they survive the restart).
+# Services pick up new devices on their own; restart them if they have not.
 if ! retry 18 has_device METADATA || ! retry 6 has_device DATA; then
   echo "devices not picked up yet; restarting metadata/data services" >&2
   kubectl -n "$NS" delete pod -l 'app in (quobyte-meta,quobyte-data)' --wait=true
@@ -110,9 +101,7 @@ fi
 qb getDeviceList '{}' | jq -c '[.. | objects | select(.content_type?) | .content_type]'
 endlog
 
-# 5. Smoke test: tenant + volume creation (proves metadata is usable). The
-# cluster may reject config changes for a while after devices register, so
-# the tenant is (re)created inside the retry loop.
+# 5. Smoke test: tenant + volume creation, retried until the cluster accepts them.
 log "smoke test"
 ensure_tenant() {
   if qb resolveTenantName '{"tenant_name":"flashpin-e2e","tenant_id":""}' | jq -e '.result.tenant_id // empty' >/dev/null; then

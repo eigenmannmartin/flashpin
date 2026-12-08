@@ -33,9 +33,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          VolumeFlashPin is per-pod flash warm intent. It must be owner-referenced to
-          a Pod (it is garbage-collected with it).
+        description: VolumeFlashPin is per-pod warm intent; it must be owned by a
+          Pod and is garbage-collected with it.
         properties:
           apiVersion:
             description: |-

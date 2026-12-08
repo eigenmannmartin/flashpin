@@ -29,10 +29,7 @@ const (
 	condFlashSync = "FlashSynced"
 )
 
-// FlashVolumeReconciler drives one Quobyte volume between Cold and
-// SSD-Resident. Demand is the number of VolumeFlashPins labelled for the
-// volume; a migration is only ever started by an explicit warm request
-// (status.warmGraceUntil in the future, set by a pin).
+// FlashVolumeReconciler moves a Quobyte volume on and off SSD based on the pins that reference it.
 type FlashVolumeReconciler struct {
 	client.Client
 	Quobyte quobyte.API
@@ -112,8 +109,7 @@ func (r *FlashVolumeReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 func (r *FlashVolumeReconciler) requeueAfter(st *flashv1.FlashVolumeStatus, now time.Time) time.Duration {
-	// Not pinned: wake at the end of a pending warm request (if any); otherwise
-	// purely event driven (a pin bumping warmGraceUntil triggers us).
+	// Unpinned volumes are event driven: a pin bumping warmGraceUntil wakes us.
 	if !st.Pinned {
 		return 0
 	}
@@ -188,8 +184,7 @@ func (r *FlashVolumeReconciler) trackProgress(ctx context.Context, vol string, s
 		return fmt.Errorf("read warm task %s: %w", st.WarmTaskID, err)
 	}
 	if ws == nil {
-		// Quobyte GCs finished tasks: a vanished task that was essentially done
-		// is only a candidate for Resident; otherwise re-issue.
+		// Quobyte GCs finished tasks: verify if it was nearly done, else re-issue.
 		if st.MigrationProgress >= 0.999 {
 			return r.verifyResident(ctx, vol, st, now, fmt.Sprintf("task %s completed but SSD placement label missing", st.WarmTaskID))
 		}
@@ -230,9 +225,7 @@ func (r *FlashVolumeReconciler) verifyResident(ctx context.Context, vol string, 
 	return nil
 }
 
-// reenforce re-applies the label and re-issues ENFORCE_PLACEMENT, or gives up
-// with MigrationFailed past the attempt cap (without returning an error, so a
-// permanently failing volume does not hot-loop).
+// reenforce re-issues the migration, or reports MigrationFailed once attempts run out.
 func (r *FlashVolumeReconciler) reenforce(ctx context.Context, vol string, st *flashv1.FlashVolumeStatus, why string) error {
 	st.LastVerifiedResidentAt = nil
 	if st.WarmAttempts >= r.Config.MaxWarmAttempts {
@@ -295,8 +288,7 @@ func (r *FlashVolumeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return reqs
 	})
 	return ctrl.NewControllerManagedBy(mgr).
-		// Own status writes must not re-trigger us (progress polling is timed);
-		// only spec/deletion changes and a pin's warm request do.
+		// Our own status writes must not re-trigger us; a pin's warm request must.
 		For(&flashv1.FlashVolume{}, builder.WithPredicates(predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				o, n := e.ObjectOld.(*flashv1.FlashVolume), e.ObjectNew.(*flashv1.FlashVolume)
@@ -305,9 +297,7 @@ func (r *FlashVolumeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 					!o.Status.WarmGraceUntil.Equal(n.Status.WarmGraceUntil)
 			},
 		})).
-		// Only pin create/delete/label changes alter demand. Pin status writes
-		// (mirrored progress) must not wake us, or the two controllers would
-		// poll Quobyte in a tight loop while a migration runs.
+		// Pin status writes must not wake us, or both controllers loop while a migration runs.
 		Watches(&flashv1.VolumeFlashPin{}, pinToVolumes, builder.WithPredicates(predicate.Or(
 			predicate.LabelChangedPredicate{},
 			predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
@@ -318,9 +308,7 @@ func (r *FlashVolumeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// ---------------------------------------------------------------------------
-// condition helpers (Kubernetes-style, shared with the pin controller)
-// ---------------------------------------------------------------------------
+// Condition helpers, shared with the pin controller.
 
 func setCond(conds *[]metav1.Condition, t string, s metav1.ConditionStatus, reason, msg string) {
 	meta.SetStatusCondition(conds, metav1.Condition{Type: t, Status: s, Reason: reason, Message: msg})

@@ -1,10 +1,14 @@
 #!/usr/bin/env bats
-# End-to-end tests: run against a cluster with the operator deployed and a
-# Quobyte API (real or fake) reachable. See helpers.bash for configuration.
+# e2e suite; needs the operator deployed and a Quobyte API (real or fake). Settings: see helpers.bash.
 
 load helpers
 
 setup_file() {
+  kubectl wait --for=condition=Established --timeout=60s \
+    crd/flashvolumes.hpc.unisg.ch crd/volumeflashpins.hpc.unisg.ch
+  if [[ -z "${OPERATOR_OUT_OF_CLUSTER:-}" ]]; then
+    kubectl -n flashpin-system rollout status deploy/flashpin-quobyte-flashpin-operator --timeout=120s
+  fi
   resolve_quobyte_url
   kubectl create namespace "$E2E_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
@@ -15,23 +19,7 @@ teardown_file() {
   kubectl delete namespace "$E2E_NS" --wait=false --ignore-not-found >/dev/null 2>&1 || true
 }
 
-@test "CRDs are established" {
-  kubectl wait --for=condition=Established --timeout=60s \
-    crd/flashvolumes.hpc.unisg.ch crd/volumeflashpins.hpc.unisg.ch
-}
-
-@test "operator is running" {
-  if [[ -n "${OPERATOR_OUT_OF_CLUSTER:-}" ]]; then skip "operator runs out of cluster"; fi
-  kubectl -n flashpin-system rollout status deploy/flashpin-quobyte-flashpin-operator --timeout=120s
-}
-
-@test "Quobyte API answers" {
-  run qb getLabels '{"filter_entity_id":"none","filter_entity_type":"VOLUME","label_name":"","namespace":"SYSTEM"}'
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e 'has("result")'
-}
-
-@test "a pin without a Pod owner is not honoured" {
+@test "a pin that is not owned by a pod is ignored" {
   kubectl apply -f - <<EOF
 apiVersion: hpc.unisg.ch/v1alpha1
 kind: VolumeFlashPin
@@ -41,7 +29,7 @@ EOF
   wait_for 60 field_is pin_field orphan '.conditions[?(@.type=="PinSynced")].reason' NoPodOwner
 }
 
-@test "an unresolvable claim releases the gate immediately" {
+@test "a job with a mistyped claim starts right away" {
   gated_pod typo-pod
   pin_for_pod typo-pin typo-pod does-not-exist
   wait_for 60 gate_released typo-pod
@@ -49,7 +37,7 @@ EOF
   [ "$(pod_gates typo-pod)" = "e2e/keep-me" ]
 }
 
-@test "full warm cycle: promote, resident, release gate, cool down" {
+@test "a gated job starts once its volume is on SSD, and the volume cools after the job is gone" {
   vol=$(create_volume "e2e-warm-$RANDOM$RANDOM")
   echo "# volume $vol" >&3
   quobyte_claim data "$vol"
@@ -81,7 +69,7 @@ EOF
   [ "$status" -ne 0 ]
 }
 
-@test "deleting a pinned FlashVolume removes the placement (finalizer)" {
+@test "deleting a FlashVolume takes the volume off SSD" {
   vol=$(create_volume "e2e-del-$RANDOM$RANDOM")
   quobyte_claim deldata "$vol"
   gated_pod del-pod
