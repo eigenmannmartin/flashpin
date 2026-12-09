@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: quobyte-setup
+spec:
+  selector:
+    matchLabels:
+      app: quobyte-setup
+  template:
+    metadata:
+      labels:
+        app: quobyte-setup
+    spec:
+      containers:
+        - name: setup
+          image: quay.io/quobyte/quobyte-server:5
+          command: [bash, /setup/configure.sh]
+          env:
+            - name: QUOBYTE_API
+              value: http://quobyte-api:7860
+            # path:type[:placement tag], matching the extraMounts in kind.yaml
+            - name: QUOBYTE_DEVICES
+              value: >-
+                /var/lib/quobyte/devices/meta0:METADATA
+                /var/lib/quobyte/devices/ssd0:DATA:ssd
+                /var/lib/quobyte/devices/hdd0:DATA:hdd
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/ready]
+            periodSeconds: 5
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+            - name: devices
+              mountPath: /var/lib/quobyte/devices
+      volumes:
+        - name: setup
+          configMap:
+            name: quobyte-setup
+        - name: devices
+          hostPath:
+            path: /var/lib/quobyte/devices
+            type: Directory

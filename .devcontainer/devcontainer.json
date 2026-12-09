@@ -1,0 +1,29 @@
+{
+  "name": "flashpin",
+  "image": "mcr.microsoft.com/devcontainers/go:1.27-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {},
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": { "minikube": "none" },
+    "ghcr.io/devcontainers-extra/features/kind:1": {},
+    "ghcr.io/rio/features/skaffold:2": {},
+    "ghcr.io/rio/features/k9s:1": {},
+    "ghcr.io/devcontainers/features/python:1": { "version": "os-provided", "toolsToInstall": "pre-commit" }
+  },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "forwardPorts": [8080, 7860],
+  "portsAttributes": {
+    "8080": { "label": "Quobyte web console" },
+    "7860": { "label": "Quobyte API" }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postAttachCommand": "pre-commit install --install-hooks",
+  "postStartCommand": "docker start flashpin-control-plane >/dev/null 2>&1 || true",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "ms-kubernetes-tools.vscode-kubernetes-tools"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+quobyte:
+  replicas: { registry: 1, metadata: 1, data: 1, api: 1, webconsole: 1, s3: 0 }
+  s3: { enabled: false }
+  enable_rdma: { data: false, metadata: false, registry: false, s3: false }
+  memory:
+    maxmem: { metadata: "2G", data: "2G" }
+    maxbuffer: { data: "1G", metadata: "1G", other: "512M" }

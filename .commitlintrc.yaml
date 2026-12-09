@@ -1,0 +1,15 @@
+extends:
+  - "@commitlint/config-conventional"
+rules:
+  scope-empty: [2, never]
+  scope-enum:
+    - 2
+    - always
+    - - api
+      - chart
+      - ci
+      - deps
+      - devcontainer
+      - operator
+      - release
+  header-max-length: [2, always, 72]

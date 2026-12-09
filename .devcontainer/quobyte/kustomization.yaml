@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: quobyte
+resources:
+  - setup.yaml
+  - nodeports.yaml
+configMapGenerator:
+  - name: quobyte-setup
+    files:
+      - configure.sh
+      - rules.txtpb
