@@ -1,3 +1,9 @@
+## [0.2.0](https://github.com/eigenmannmartin/flashpin/compare/v0.1.0...v0.2.0) (2026-12-09)
+
+### Features
+
+* **operator:** add webhook that gates pods listing claims ([66e04d5](https://github.com/eigenmannmartin/flashpin/commit/66e04d536ee602b1804a23eebaa4adb904c739bea3c70d3c66f5bec43b0d6bc8))
+
 ## [0.1.0](https://github.com/eigenmannmartin/flashpin/compare/v0.0.0...v0.1.0) (2026-12-09)
 
 ### Features
