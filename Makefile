@@ -1,7 +1,7 @@
 CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.2
 CHART := charts/flashpin
 
-.PHONY: generate crds lint test build dev deploy
+.PHONY: generate crds lint test build dev deploy e2e e2e-run
 
 generate: crds
 	$(CONTROLLER_GEN) object paths=./api/...
@@ -29,3 +29,9 @@ dev:
 
 deploy:
 	skaffold run
+
+e2e: deploy
+	$(MAKE) e2e-run
+
+e2e-run:
+	bats --timing --print-output-on-failure test/e2e

@@ -63,6 +63,7 @@ make dev        # build and deploy to the dev cluster, redeploy on change
 make test       # go vet and unit tests
 make generate   # deepcopy, CRDs and RBAC
 make lint       # helm lint
+make e2e        # deploy and run the end-to-end tests against the current cluster
 ```
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) with a scope

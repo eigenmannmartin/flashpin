@@ -53,3 +53,65 @@ jobs:
           fi
           npx --yes -p @commitlint/cli@21 -p @commitlint/config-conventional@21 \
             commitlint --from "$FROM" --to "$TO" --verbose
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SKAFFOLD_VERSION: v2.25.0
+    steps:
+      - uses: actions/checkout@v7
+
+      # Quobyte data devices live under /var/lib/docker and need ~20G free.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+
+      # setup.sh creates the cluster, same as in the devcontainer
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          install_only: true
+      - uses: bats-core/bats-action@4.1.0
+        with:
+          bats-version: 1.14.0
+          support-install: false
+          assert-install: false
+          detik-install: false
+          file-install: false
+      - name: Install skaffold
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/skaffold" \
+            "https://storage.googleapis.com/skaffold/releases/$SKAFFOLD_VERSION/skaffold-linux-amd64"
+          sudo install "$RUNNER_TEMP/skaffold" /usr/local/bin/
+
+      - name: Set up kind and Quobyte
+        run: bash .devcontainer/setup.sh
+
+      - run: make e2e
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          set +e
+          df -h /
+          free -m
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 100
+          kubectl -n quobyte describe pods
+          kubectl -n flashpin-system describe pods
+          kubectl -n flashpin-system logs -l app.kubernetes.io/name=flashpin --all-containers --tail=-1
+          kubectl -n quobyte logs ds/quobyte-setup --tail=-1
+          exit 0
