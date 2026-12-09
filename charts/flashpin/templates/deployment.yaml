@@ -40,14 +40,20 @@ spec:
             - --zap-log-level={{ .Values.logLevel }}
             - --flash-label={{ .Values.flashLabel }}
             - --prefix={{ .Values.prefix }}
+            - --quobyte-driver={{ .Values.quobyteDriver }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --health-probe-bind-address=:{{ .Values.probes.port }}
+            - --webhook-port={{ .Values.webhook.port }}
+            - --webhook-cert-dir=/tmp/k8s-webhook-server/serving-certs
           ports:
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
             - name: probes
               containerPort: {{ .Values.probes.port }}
+              protocol: TCP
+            - name: webhook
+              containerPort: {{ .Values.webhook.port }}
               protocol: TCP
           livenessProbe:
             httpGet:
@@ -65,6 +71,14 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: webhook-cert
+              mountPath: /tmp/k8s-webhook-server/serving-certs
+              readOnly: true
+      volumes:
+        - name: webhook-cert
+          secret:
+            secretName: {{ include "flashpin.webhookSecretName" . }}
 {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

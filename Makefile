@@ -1,4 +1,5 @@
 CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.2
+GOTESTSUM ?= go run gotest.tools/gotestsum@v1.13.0
 CHART := charts/flashpin
 
 .PHONY: generate crds lint test build dev deploy e2e e2e-run
@@ -19,7 +20,8 @@ lint:
 
 test:
 	go vet ./...
-	go test ./...
+	$(GOTESTSUM) --format testname --junitfile test-results/unit.xml -- -coverprofile=cover.out ./...
+	go tool cover -func=cover.out | tail -1
 
 build:
 	CGO_ENABLED=0 go build -o bin/manager ./cmd
@@ -30,8 +32,10 @@ dev:
 deploy:
 	skaffold run
 
-e2e: deploy
+e2e:
+	skaffold run -p e2e
 	$(MAKE) e2e-run
 
 e2e-run:
-	bats --timing --print-output-on-failure test/e2e
+	mkdir -p test-results
+	bats --timing --print-output-on-failure --report-formatter junit --output test-results test/e2e

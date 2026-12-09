@@ -20,6 +20,13 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
   {{- end }}
+    - ports:
+        - port: {{ .Values.webhook.port }}
+          protocol: TCP
+  {{- with .Values.networkPolicy.webhookFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+  {{- end }}
   {{- with .Values.networkPolicy.egress }}
   egress:
     {{- toYaml . | nindent 4 }}

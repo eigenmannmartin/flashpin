@@ -1,7 +1,7 @@
 load helpers
 
 setup_file() {
-  export FLASHVOLUME=e2e-$E2E_RUN
+  export FLASHVOLUME=flashpin-e2e
 }
 
 teardown_file() {

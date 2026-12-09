@@ -26,6 +26,7 @@
     "logLevel": { "enum": ["debug", "info", "error"] },
     "prefix": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
     "flashLabel": { "type": "string", "pattern": "^[^=\\s]+=[^=\\s]+$" },
+    "quobyteDriver": { "type": "string", "minLength": 1 },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
@@ -56,12 +57,28 @@
       "additionalProperties": false,
       "properties": { "port": { "type": "integer", "minimum": 1, "maximum": 65535 } }
     },
+    "webhook": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "namespaceSelector": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "matchLabels": { "type": "object", "additionalProperties": { "type": "string" } },
+            "matchExpressions": { "type": "array", "items": { "type": "object" } }
+          }
+        }
+      }
+    },
     "networkPolicy": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "metricsFrom": { "type": "array", "items": { "type": "object" } },
+        "webhookFrom": { "type": "array", "items": { "type": "object" } },
         "egress": { "type": "array", "items": { "type": "object" } }
       }
     },
