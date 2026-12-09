@@ -15,7 +15,11 @@ permissions:
   packages: write
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yaml
+
   release:
+    needs: ci
     runs-on: ubuntu-latest
     env:
       KO_DEFAULTBASEIMAGE: gcr.io/distroless/static:nonroot
