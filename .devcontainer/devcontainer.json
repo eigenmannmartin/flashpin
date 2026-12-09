@@ -25,7 +25,10 @@
         "golang.go",
         "ms-kubernetes-tools.vscode-kubernetes-tools",
         "ms-vscode.makefile-tools"
-      ]
+      ],
+      "settings": {
+        "git.detectWorktrees": true
+      }
     }
   }
 }
