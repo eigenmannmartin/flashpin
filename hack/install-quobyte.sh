@@ -7,7 +7,6 @@ CHART_VERSION="${QUOBYTE_CHART_VERSION:-1.0.3}"
 USER_="${QUOBYTE_USER:-admin}"
 PASS="${QUOBYTE_PASSWORD:-quobyte}"
 DEV_ROOT=/var/lib/quobyte/devices
-DEV_SIZE="${QUOBYTE_DEVICE_SIZE:-64G}"   # sparse; qmkdev warns below ~10G
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 log() { echo "::group::$*" >&2 2>/dev/null || echo "== $*" >&2; }
@@ -25,21 +24,13 @@ diagnose() {
 }
 trap diagnose ERR
 
-# 1. Host devices: one filesystem each for metadata and data.
+# 1. Host devices and kernel settings; in a container the host's swap and sysctls are left alone.
 log "host devices"
-sudo mkdir -p "$DEV_ROOT"
-for dev in meta0 data0; do
-  img="/var/lib/quobyte-$dev.img"
-  if ! mountpoint -q "$DEV_ROOT/$dev"; then
-    sudo truncate -s "$DEV_SIZE" "$img"
-    sudo mkfs.ext4 -q -F "$img"
-    sudo mkdir -p "$DEV_ROOT/$dev"
-    sudo mount -o loop "$img" "$DEV_ROOT/$dev"
-  fi
-done
-sudo sysctl -w net.core.rmem_max=67108864 net.core.wmem_max=1048576 >/dev/null
-sudo swapoff -a   # Quobyte services refuse to run well with swap enabled
-df -h "$DEV_ROOT"/*
+"$HERE/quobyte-devices.sh"
+if [[ ! -f /.dockerenv ]]; then
+  sudo sysctl -w net.core.rmem_max=67108864 net.core.wmem_max=1048576 >/dev/null
+  sudo swapoff -a   # Quobyte services refuse to run well with swap enabled
+fi
 endlog
 
 # 2. Chart.

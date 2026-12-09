@@ -90,9 +90,37 @@ jobs:
             kubectl -n quobyte logs deploy/quobyte-api --tail=100 || true
           fi
 
+  devcontainer:
+    name: e2e (dev container)
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories; a plain clone can.
+      - name: Checkout
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git clone --quiet "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git fetch --quiet origin "+refs/pull/*/head:refs/remotes/origin/pr/*"
+          git checkout --quiet --detach "$SHA"
+      - name: Start the dev container
+        run: |
+          npm install -g @devcontainers/cli
+          devcontainer up --workspace-folder .
+      - name: bats e2e suite
+        run: devcontainer exec --workspace-folder . make dev-e2e
+      - name: Diagnostics
+        if: ${{ !success() }}
+        run: |
+          devcontainer exec --workspace-folder . bash -c '
+            tail -100 /tmp/dev-up.log; tail -60 /tmp/k3s.log; tail -100 bin/manager.log
+            kubectl get pods -A -o wide; kubectl get flashvolumes -o yaml
+            kubectl get events -A --sort-by=.lastTimestamp | tail -40' || true
+
   image:
     name: Publish image
-    needs: e2e
+    needs: [e2e, devcontainer]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

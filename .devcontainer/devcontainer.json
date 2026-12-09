@@ -1,0 +1,29 @@
+{
+  "name": "quobyte-flashpin-operator",
+  "image": "mcr.microsoft.com/devcontainers/go:1.24-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": { "minikube": "none" }
+  },
+  // k3s and Quobyte's loop devices need a privileged container; state lives in volumes.
+  "privileged": true,
+  "remoteUser": "root",
+  "mounts": [
+    "source=flashpin-k3s-${devcontainerId},target=/var/lib/rancher,type=volume",
+    "source=flashpin-kubelet-${devcontainerId},target=/var/lib/kubelet,type=volume",
+    "source=flashpin-quobyte-${devcontainerId},target=/var/lib/quobyte,type=volume"
+  ],
+  "containerEnv": { "KUBECONFIG": "/etc/rancher/k3s/k3s.yaml" },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "onCreateCommand": "apt-get update -q && apt-get install -y -q bats jq && git config --global --add safe.directory ${containerWorkspaceFolder}",
+  // Starts k3s and installs Quobyte in the background; follow it with: tail -f /tmp/dev-up.log
+  "postStartCommand": "setsid -f hack/dev-up.sh > /tmp/dev-up.log 2>&1",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "ms-kubernetes-tools.vscode-kubernetes-tools",
+        "jetmartin.bats"
+      ]
+    }
+  }
+}

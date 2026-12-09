@@ -2,7 +2,7 @@ CONTROLLER_GEN ?= go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.17.2
 CHART := charts/quobyte-flashpin-operator
 IMG ?= ghcr.io/eigenmannmartin/quobyte-flashpin-operator:latest
 
-.PHONY: all generate lint test build docker-build e2e-fake e2e-quobyte e2e-test
+.PHONY: all generate lint test build docker-build e2e-fake e2e-quobyte dev-up dev-e2e
 
 all: generate test build
 
@@ -35,3 +35,10 @@ e2e-quobyte: ## Install a real Quobyte, deploy the operator, run the bats suite
 	hack/install-quobyte.sh
 	hack/deploy-operator.sh quobyte
 	QUOBYTE_SVC=quobyte-api QUOBYTE_NAMESPACE=quobyte WARM_TIMEOUT=600 bats test/e2e
+
+# --- dev container (.devcontainer) ------------------------------------------
+dev-up: ## Start k3s and Quobyte (runs automatically when the dev container starts)
+	hack/dev-up.sh
+
+dev-e2e: ## Run the bats suite against that Quobyte, with the operator built from source
+	hack/dev-e2e.sh

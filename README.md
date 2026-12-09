@@ -46,3 +46,13 @@ run the fake variant on your own k3s:
 ```bash
 make e2e-fake
 ```
+
+### Dev container
+
+`.devcontainer` has Go, kubectl, helm and bats, and on start brings up k3s and a
+single-node Quobyte in the background (a few minutes; `tail -f /tmp/dev-up.log`). It
+runs privileged and wants about 8 GB of memory.
+
+```bash
+make dev-e2e     # waits for the cluster, runs the operator from source and the bats suite
+```
