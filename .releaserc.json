@@ -1,0 +1,24 @@
+{
+  "branches": ["main"],
+  "tagFormat": "v${version}",
+  "plugins": [
+    ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    ["@semantic-release/changelog", { "changelogFile": "CHANGELOG.md" }],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "make crds && sed -i -E 's/^version: .*/version: ${nextRelease.version}/; s/^appVersion: .*/appVersion: \"${nextRelease.version}\"/' charts/flashpin/Chart.yaml",
+        "publishCmd": "ko build ./cmd --bare --platform=linux/amd64,linux/arm64 --tags=${nextRelease.version},latest --image-label=org.opencontainers.image.source=https://github.com/eigenmannmartin/flashpin --image-label=org.opencontainers.image.version=${nextRelease.version} && helm package charts/flashpin -d dist && helm push dist/flashpin-${nextRelease.version}.tgz oci://ghcr.io/eigenmannmartin/charts"
+      }
+    ],
+    [
+      "@semantic-release/git",
+      {
+        "assets": ["CHANGELOG.md", "charts/flashpin/Chart.yaml"],
+        "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
+      }
+    ],
+    "@semantic-release/github"
+  ]
+}
