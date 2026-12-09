@@ -1,0 +1,31 @@
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: flashpin
+build:
+  tagPolicy:
+    inputDigest: {}
+  artifacts:
+    - image: flashpin-operator
+      ko:
+        main: ./cmd
+        fromImage: gcr.io/distroless/static:nonroot
+        dependencies:
+          paths: [go.mod, go.sum, "**/*.go"]
+deploy:
+  helm:
+    hooks:
+      before:
+        - host:
+            command: [make, crds]
+    releases:
+      - name: flashpin
+        chartPath: charts/flashpin
+        namespace: flashpin-system
+        createNamespace: true
+        setValueTemplates:
+          image.repository: "{{.IMAGE_REPO_flashpin_operator}}"
+          image.tag: "{{.IMAGE_TAG_flashpin_operator}}"
+        setValues:
+          image.pullPolicy: IfNotPresent
+          logLevel: debug

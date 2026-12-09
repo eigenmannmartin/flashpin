@@ -1,0 +1,6 @@
+apiVersion: v2
+name: flashpin
+description: Pre-warms Quobyte volumes onto flash for pods that are about to run
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

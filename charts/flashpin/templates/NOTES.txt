@@ -1,0 +1,1 @@
+{{ include "flashpin.fullname" . }} is installed in namespace {{ .Release.Namespace }}.

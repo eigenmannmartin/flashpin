@@ -1,0 +1,87 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/eigenmannmartin/flashpin
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: Always
+
+imagePullSecrets: []
+
+logLevel: info
+
+# Pods opt in with the annotation <prefix>/claims (comma-separated PVC names); the webhook
+# then adds the scheduling gate <prefix>/prewarm.
+prefix: eigenmannmartin.github.io
+
+# Quobyte volume label (name=value) that pins a volume to flash. A Quobyte policy rule
+# must map this label to flash placement.
+flashLabel: tier=flash
+
+serviceAccount:
+  create: true
+  # Generated from the fullname if empty.
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+    ephemeral-storage: 16Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+    ephemeral-storage: 64Mi
+
+metrics:
+  port: 8080
+
+probes:
+  port: 8081
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to scrape metrics; empty allows all.
+  metricsFrom: []
+  # Default allows DNS, the Kubernetes API (443/6443) and the Quobyte API (7860).
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+    - ports:
+        - port: 7860
+          protocol: TCP
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
