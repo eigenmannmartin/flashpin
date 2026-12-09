@@ -47,5 +47,9 @@ jobs:
             echo "no commit range to check"
             exit 0
           fi
+          if ! git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+            echo "$FROM is not in the history (force push), checking $TO only"
+            FROM=$TO~1
+          fi
           npx --yes -p @commitlint/cli@21 -p @commitlint/config-conventional@21 \
             commitlint --from "$FROM" --to "$TO" --verbose
