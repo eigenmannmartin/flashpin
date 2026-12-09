@@ -11,6 +11,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/eigenmannmartin/flashpin/internal/webhook"
 )
 
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
@@ -23,10 +25,14 @@ import (
 
 func main() {
 	var metricsAddr, probeAddr, flashLabel, prefix string
+	wh := webhook.Options{}
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address (0 disables).")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Health probe address.")
 	flag.StringVar(&prefix, "prefix", "eigenmannmartin.github.io", "Prefix of the pod annotation (<prefix>/claims) and the scheduling gate it adds (<prefix>/prewarm).")
 	flag.StringVar(&flashLabel, "flash-label", "tier=flash", "Quobyte volume label (name=value) that a policy rule maps to flash placement.")
+	flag.StringVar(&wh.QuobyteDriver, "quobyte-driver", "csi.quobyte.com", "CSI driver of Quobyte volumes; only claims on it are gated.")
+	flag.IntVar(&wh.Port, "webhook-port", 9443, "Webhook server port.")
+	flag.StringVar(&wh.CertDir, "webhook-cert-dir", "/tmp/k8s-webhook-server/serving-certs", "Directory the webhook serving cert (tls.crt, tls.key) is mounted at.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -42,6 +48,7 @@ func main() {
 		log.Info("invalid --flash-label, want name=value", "flashLabel", flashLabel)
 		os.Exit(1)
 	}
+	wh.Prefix = prefix
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
@@ -55,7 +62,12 @@ func main() {
 		log.Error(err, "unable to add health check")
 		os.Exit(1)
 	}
-	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
+	webhookReady, err := webhook.Setup(mgr, wh)
+	if err != nil {
+		log.Error(err, "unable to set up webhook")
+		os.Exit(1)
+	}
+	if err := mgr.AddReadyzCheck("webhook", webhookReady); err != nil {
 		log.Error(err, "unable to add ready check")
 		os.Exit(1)
 	}

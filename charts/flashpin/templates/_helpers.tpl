@@ -38,3 +38,11 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- default "default" .Values.serviceAccount.name }}
   {{- end }}
 {{- end }}
+
+{{- define "flashpin.webhookServiceName" -}}
+  {{- printf "%s-webhook" (include "flashpin.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "flashpin.webhookSecretName" -}}
+  {{- printf "%s-webhook-tls" (include "flashpin.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}

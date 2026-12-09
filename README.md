@@ -48,9 +48,21 @@ The prefix of the annotation and gate and the label are configurable.
 
 ## Install
 
+flashpin needs [cert-manager](https://cert-manager.io) for its webhook certificate:
+
 ```bash
+helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+  --namespace cert-manager --create-namespace --set crds.enabled=true
 helm install flashpin oci://ghcr.io/eigenmannmartin/charts/flashpin \
   --namespace flashpin-system --create-namespace
+```
+
+To only handle pods in some namespaces, select them by label:
+
+```bash
+helm install flashpin oci://ghcr.io/eigenmannmartin/charts/flashpin \
+  --namespace flashpin-system --create-namespace \
+  --set webhook.namespaceSelector.matchLabels.flashpin=enabled
 ```
 
 Settings are documented in [`values.yaml`](charts/flashpin/values.yaml). Images are

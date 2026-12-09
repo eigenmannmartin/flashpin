@@ -19,6 +19,10 @@ prefix: eigenmannmartin.github.io
 # must map this label to flash placement.
 flashLabel: tier=flash
 
+# CSI driver of Quobyte volumes. Only claims on it are gated: bound claims by
+# their PV, unbound ones by the provisioner of their storage class.
+quobyteDriver: csi.quobyte.com
+
 serviceAccount:
   create: true
   # Generated from the fullname if empty.
@@ -61,10 +65,26 @@ metrics:
 probes:
   port: 8081
 
+# Mutating webhook on pod creation that adds the scheduling gate. It never rejects a pod
+# (failurePolicy Ignore). Its serving cert is self-signed and renewed by cert-manager, which
+# must be installed in the cluster.
+webhook:
+  port: 9443
+  # Namespaces whose pods go through the webhook. The release namespace is always excluded.
+  # To opt namespaces in by label, set e.g. matchLabels: {flashpin: enabled}.
+  namespaceSelector:
+    matchLabels: {}
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: NotIn
+        values: [kube-system, kube-public, kube-node-lease, cert-manager, quobyte]
+
 networkPolicy:
   enabled: true
   # Peers allowed to scrape metrics; empty allows all.
   metricsFrom: []
+  # Peers allowed to reach the webhook; empty allows all. Must include the API server.
+  webhookFrom: []
   # Default allows DNS, the Kubernetes API (443/6443) and the Quobyte API (7860).
   egress:
     - ports:
