@@ -1,0 +1,8 @@
+prefix: flaky.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+quobyte:
+  # Taken down and restored by the e2e tests.
+  api: http://flashpin-e2e-api.quobyte:7860

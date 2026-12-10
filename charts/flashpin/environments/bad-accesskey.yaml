@@ -1,0 +1,8 @@
+prefix: bad-accesskey.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+quobyte:
+  accessKeyId: flashpine2eaccesskey
+  accessKeySecret: wrong

@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -12,25 +17,29 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	"github.com/eigenmannmartin/flashpin/internal/controller"
+	"github.com/eigenmannmartin/flashpin/internal/quobyte"
 	"github.com/eigenmannmartin/flashpin/internal/webhook"
 )
 
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups="",resources=pods/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;persistentvolumes,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
-// +kubebuilder:rbac:groups=eigenmannmartin.github.io,resources=flashvolumes,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=eigenmannmartin.github.io,resources=flashvolumes/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=eigenmannmartin.github.io,resources=flashvolumes/finalizers,verbs=update
 
 func main() {
-	var metricsAddr, probeAddr, flashLabel, prefix string
+	var metricsAddr, probeAddr, flashLabel, prefix, quobyteAPI string
+	var maxWait, unpinAfter time.Duration
 	wh := webhook.Options{}
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address (0 disables).")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Health probe address.")
 	flag.StringVar(&prefix, "prefix", "eigenmannmartin.github.io", "Prefix of the pod annotation (<prefix>/claims) and the scheduling gate it adds (<prefix>/prewarm).")
 	flag.StringVar(&flashLabel, "flash-label", "tier=flash", "Quobyte volume label (name=value) that a policy rule maps to flash placement.")
 	flag.StringVar(&wh.QuobyteDriver, "quobyte-driver", "csi.quobyte.com", "CSI driver of Quobyte volumes; only claims on it are gated.")
+	flag.StringVar(&quobyteAPI, "quobyte-api", "", "Quobyte API URL, e.g. http://quobyte-api.quobyte:7860. Credentials are read from QUOBYTE_ACCESS_KEY_ID and QUOBYTE_ACCESS_KEY_SECRET, or QUOBYTE_USER and QUOBYTE_PASSWORD.")
+	flag.DurationVar(&maxWait, "max-wait", 30*time.Minute, "How long a pod waits for its volumes at most before it starts anyway.")
+	flag.DurationVar(&unpinAfter, "unpin-after", time.Hour, "How long no pod may use a volume before its label is removed again.")
 	flag.IntVar(&wh.Port, "webhook-port", 9443, "Webhook server port.")
 	flag.StringVar(&wh.CertDir, "webhook-cert-dir", "/tmp/k8s-webhook-server/serving-certs", "Directory the webhook serving cert (tls.crt, tls.key) is mounted at.")
 	opts := zap.Options{}
@@ -46,6 +55,19 @@ func main() {
 	labelName, labelValue, ok := strings.Cut(flashLabel, "=")
 	if !ok || labelName == "" || labelValue == "" {
 		log.Info("invalid --flash-label, want name=value", "flashLabel", flashLabel)
+		os.Exit(1)
+	}
+	if maxWait <= 0 || unpinAfter <= 0 {
+		log.Info("--max-wait and --unpin-after must be positive", "maxWait", maxWait, "unpinAfter", unpinAfter)
+		os.Exit(1)
+	}
+	if u, err := url.ParseRequestURI(quobyteAPI); err != nil || u.Host == "" {
+		log.Info("invalid --quobyte-api, want an http(s) URL", "quobyteAPI", quobyteAPI)
+		os.Exit(1)
+	}
+	user, password, err := quobyte.Credentials(os.Getenv)
+	if err != nil {
+		log.Error(err, "no Quobyte credentials")
 		os.Exit(1)
 	}
 	wh.Prefix = prefix
@@ -71,11 +93,65 @@ func main() {
 		log.Error(err, "unable to add ready check")
 		os.Exit(1)
 	}
+	q := quobyte.New(quobyteAPI, user, password)
+	if err := mgr.AddReadyzCheck("quobyte", quobyteReady(q)); err != nil {
+		log.Error(err, "unable to add ready check")
+		os.Exit(1)
+	}
+	err = (&controller.Prewarm{
+		Client:     mgr.GetClient(),
+		Quobyte:    q,
+		Recorder:   mgr.GetEventRecorderFor("flashpin"),
+		Prefix:     prefix,
+		Driver:     wh.QuobyteDriver,
+		LabelName:  labelName,
+		LabelValue: labelValue,
+		MaxWait:    maxWait,
+		Poll:       5 * time.Second,
+	}).SetupWithManager(mgr)
+	if err != nil {
+		log.Error(err, "unable to set up prewarm controller")
+		os.Exit(1)
+	}
+	err = mgr.Add(&controller.Unpin{
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Informers: mgr.GetCache(),
+		Quobyte:   q,
+		Prefix:    prefix,
+		Driver:    wh.QuobyteDriver,
+		LabelName: labelName,
+		After:     unpinAfter,
+	})
+	if err != nil {
+		log.Error(err, "unable to set up unpin")
+		os.Exit(1)
+	}
 
 	log.Info("starting manager", "gate", prefix+"/prewarm", "annotation", prefix+"/claims",
-		"flashLabelName", labelName, "flashLabelValue", labelValue)
+		"flashLabelName", labelName, "flashLabelValue", labelValue, "quobyteAPI", quobyteAPI)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		log.Error(err, "manager exited")
 		os.Exit(1)
+	}
+}
+
+// quobyteReady keeps the operator unready while Quobyte can't be reached with
+// its credentials, so its webhook doesn't gate pods it can't prewarm.
+func quobyteReady(q quobyte.Client) healthz.Checker {
+	var failing atomic.Bool
+	log := ctrl.Log.WithName("quobyte")
+	return func(req *http.Request) error {
+		// Shorter than the probe's timeout, so the error says why.
+		ctx, cancel := context.WithTimeout(req.Context(), 3*time.Second)
+		defer cancel()
+		err := q.Ping(ctx)
+		if err != nil && !failing.Swap(true) {
+			log.Error(err, "Quobyte not ready")
+		}
+		if err == nil && failing.Swap(false) {
+			log.Info("Quobyte ready")
+		}
+		return err
 	}
 }

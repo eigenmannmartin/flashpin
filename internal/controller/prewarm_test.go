@@ -1,0 +1,382 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/eigenmannmartin/flashpin/internal/quobyte"
+)
+
+// pinned are the labels Prewarm sets.
+var pinned = map[string]string{"flashpin": prefix, "tier": "flash"}
+
+const (
+	prefix = "eigenmannmartin.github.io"
+	gate   = prefix + "/prewarm"
+	driver = "csi.quobyte.com"
+)
+
+type fakeQuobyte struct {
+	labels  quobyte.Labels
+	pending map[string]string
+	started [][]string
+	state   quobyte.TaskState
+	failAt  string
+}
+
+var errAPI = errors.New("connection refused")
+
+func (f *fakeQuobyte) VolumeUUID(ctx context.Context, handle string) (string, error) {
+	switch f.failAt {
+	case "resolve":
+		return "", errAPI
+	case "hang":
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return strings.Split(handle, "|")[1], nil
+}
+
+func (f *fakeQuobyte) SetLabels(_ context.Context, labels quobyte.Labels) error {
+	if f.failAt == "label" {
+		return errAPI
+	}
+	for v, l := range labels {
+		if f.labels[v] == nil {
+			f.labels[v] = map[string]string{}
+		}
+		maps.Copy(f.labels[v], l)
+	}
+	return nil
+}
+
+func (f *fakeQuobyte) DeleteLabels(_ context.Context, names map[string][]string) error {
+	if f.failAt == "unlabel" {
+		return errAPI
+	}
+	for v, n := range names {
+		for _, name := range n {
+			delete(f.labels[v], name)
+		}
+		if len(f.labels[v]) == 0 {
+			delete(f.labels, v)
+		}
+	}
+	return nil
+}
+
+func (f *fakeQuobyte) VolumeLabels(context.Context) (quobyte.Labels, error) {
+	if f.failAt == "list" {
+		return nil, errAPI
+	}
+	labels := quobyte.Labels{}
+	for v, l := range f.labels {
+		labels[v] = maps.Clone(l)
+	}
+	return labels, nil
+}
+
+func (f *fakeQuobyte) Ping(context.Context) error { return nil }
+
+func (f *fakeQuobyte) PendingPlacements(context.Context) (map[string]string, error) {
+	if f.failAt == "pending" {
+		return nil, errAPI
+	}
+	return f.pending, nil
+}
+
+func (f *fakeQuobyte) EnforcePlacement(_ context.Context, volumes []string) (string, error) {
+	if f.failAt == "start" {
+		return "", errAPI
+	}
+	f.started = append(f.started, volumes)
+	return "7", nil
+}
+
+func (f *fakeQuobyte) Task(_ context.Context, id string) (quobyte.TaskState, string, error) {
+	switch id {
+	case "5":
+		return quobyte.TaskFinished, "", nil
+	case "7":
+		return f.state, "FAILED: device gone", nil
+	}
+	return "", "", errors.New("unknown task")
+}
+
+func claim(name, pv string) *corev1.PersistentVolumeClaim {
+	return &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: pv},
+	}
+}
+
+func volume(name, csiDriver, handle string) *corev1.PersistentVolume {
+	return &corev1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: corev1.PersistentVolumeSpec{
+			PersistentVolumeSource: corev1.PersistentVolumeSource{
+				CSI: &corev1.CSIPersistentVolumeSource{Driver: csiDriver, VolumeHandle: handle},
+			},
+			ClaimRef: &corev1.ObjectReference{Namespace: "default", Name: strings.TrimPrefix(name, "pv-")},
+		},
+	}
+}
+
+type pod struct {
+	claims  string
+	mounted []string
+	task    string
+	age     time.Duration
+	noGate  bool
+}
+
+func (p pod) build() *corev1.Pod {
+	out := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "train", Namespace: "default",
+		Annotations:       map[string]string{prefix + "/claims": p.claims},
+		CreationTimestamp: metav1.NewTime(time.Now().Add(-p.age)),
+	}}
+	if p.task != "" {
+		out.Annotations[prefix+"/task"] = p.task
+	}
+	if !p.noGate {
+		out.Spec.SchedulingGates = []corev1.PodSchedulingGate{{Name: "example.com/other"}, {Name: gate}}
+	}
+	for _, c := range p.mounted {
+		out.Spec.Volumes = append(out.Spec.Volumes, corev1.Volume{
+			Name:         c,
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: c}},
+		})
+	}
+	return out
+}
+
+// result is the state after one reconcile.
+type result struct {
+	gated   bool
+	task    string
+	labels  quobyte.Labels
+	started [][]string
+	requeue bool
+	events  []string
+	err     bool
+}
+
+func TestPrewarm(t *testing.T) {
+	tests := []struct {
+		name    string
+		pod     pod
+		pending map[string]string
+		state   quobyte.TaskState
+		failAt  string
+		want    result
+	}{
+		{
+			name: "starts a task for the quobyte volumes",
+			pod:  pod{claims: "dataset,models,scratch,gone,unmounted", mounted: []string{"dataset", "models", "scratch", "gone"}},
+			want: result{gated: true, task: "7", requeue: true, events: []string{"Prewarming"},
+				labels:  quobyte.Labels{"vol-dataset": pinned, "vol-models": pinned},
+				started: [][]string{{"vol-dataset", "vol-models"}},
+			},
+		},
+		{
+			name: "same volume listed twice",
+			pod:  pod{claims: "dataset,alias", mounted: []string{"dataset", "alias"}},
+			want: result{gated: true, task: "7", requeue: true, events: []string{"Prewarming"},
+				labels:  quobyte.Labels{"vol-dataset": pinned},
+				started: [][]string{{"vol-dataset"}},
+			},
+		},
+		{
+			name:    "shares the task already moving a volume",
+			pod:     pod{claims: "dataset,models", mounted: []string{"dataset", "models"}},
+			pending: map[string]string{"vol-dataset": "5", "vol-other": "6"},
+			want: result{gated: true, task: "5,7", requeue: true, events: []string{"Prewarming"},
+				labels:  quobyte.Labels{"vol-dataset": pinned, "vol-models": pinned},
+				started: [][]string{{"vol-models"}},
+			},
+		},
+		{
+			name:    "all volumes already moving",
+			pod:     pod{claims: "dataset", mounted: []string{"dataset"}},
+			pending: map[string]string{"vol-dataset": "5"},
+			want: result{gated: true, task: "5", requeue: true, events: []string{"Prewarming"},
+				labels: quobyte.Labels{"vol-dataset": pinned},
+			},
+		},
+		{
+			name:   "pending tasks can't be listed",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			failAt: "pending",
+			want:   result{gated: true, labels: quobyte.Labels{"vol-dataset": pinned}, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:  "waits for all tasks",
+			pod:   pod{claims: "dataset,models", mounted: []string{"dataset", "models"}, task: "5,7"},
+			state: quobyte.TaskRunning,
+			want:  result{gated: true, task: "5,7", requeue: true},
+		},
+		{
+			name:  "all tasks finished",
+			pod:   pod{claims: "dataset,models", mounted: []string{"dataset", "models"}, task: "5,7"},
+			state: quobyte.TaskFinished,
+			want:  result{task: "5,7", events: []string{"Prewarmed"}},
+		},
+		{
+			name:  "one of the tasks failed",
+			pod:   pod{claims: "dataset,models", mounted: []string{"dataset", "models"}, task: "5,7"},
+			state: quobyte.TaskFailed,
+			want:  result{task: "5,7", events: []string{"PrewarmFailed"}},
+		},
+		{
+			name: "waits for an unbound claim",
+			pod:  pod{claims: "dataset,pending", mounted: []string{"dataset", "pending"}},
+			want: result{gated: true, requeue: true},
+		},
+		{
+			name: "no quobyte volumes",
+			pod:  pod{claims: "scratch", mounted: []string{"scratch"}},
+			want: result{events: []string{"Prewarmed"}},
+		},
+		{
+			name:  "task still running",
+			pod:   pod{claims: "dataset", mounted: []string{"dataset"}, task: "7"},
+			state: quobyte.TaskRunning,
+			want:  result{gated: true, task: "7", requeue: true},
+		},
+		{
+			name:  "task finished",
+			pod:   pod{claims: "dataset", mounted: []string{"dataset"}, task: "7"},
+			state: quobyte.TaskFinished,
+			want:  result{task: "7", events: []string{"Prewarmed"}},
+		},
+		{
+			name:  "task failed",
+			pod:   pod{claims: "dataset", mounted: []string{"dataset"}, task: "7"},
+			state: quobyte.TaskFailed,
+			want:  result{task: "7", events: []string{"PrewarmFailed"}},
+		},
+		{
+			name: "task lookup fails",
+			pod:  pod{claims: "dataset", mounted: []string{"dataset"}, task: "8"},
+			want: result{gated: true, task: "8", requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:   "volume can't be resolved",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			failAt: "resolve",
+			want:   result{gated: true, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:   "label can't be set",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			failAt: "label",
+			want:   result{gated: true, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:   "task can't be started",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			failAt: "start",
+			want:   result{gated: true, labels: quobyte.Labels{"vol-dataset": pinned}, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:   "quobyte hangs until the deadline",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}, age: 30*time.Minute - 2*time.Second},
+			failAt: "hang",
+			want:   result{gated: true, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name: "claim bound to a missing pv",
+			pod:  pod{claims: "dangling", mounted: []string{"dangling"}},
+			want: result{gated: true, err: true},
+		},
+		{
+			name: "waited too long",
+			pod:  pod{claims: "dataset", mounted: []string{"dataset"}, task: "7", age: time.Hour},
+			want: result{task: "7", events: []string{"PrewarmTimeout"}},
+		},
+		{
+			name: "pod without gate",
+			pod:  pod{claims: "dataset", mounted: []string{"dataset"}, noGate: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithObjects(
+				tt.pod.build(),
+				claim("dataset", "pv-dataset"),
+				claim("alias", "pv-dataset"),
+				claim("models", "pv-models"),
+				claim("scratch", "pv-scratch"),
+				claim("pending", ""),
+				claim("dangling", "pv-gone"),
+				volume("pv-dataset", driver, "tenant|vol-dataset"),
+				volume("pv-models", driver, "tenant|vol-models"),
+				volume("pv-scratch", "rancher.io/local-path", "local"),
+			).Build()
+			q := &fakeQuobyte{labels: quobyte.Labels{}, pending: tt.pending, state: tt.state, failAt: tt.failAt}
+			events := record.NewFakeRecorder(10)
+			r := &Prewarm{
+				Client: c, Quobyte: q, Recorder: events,
+				Prefix: prefix, Driver: driver, LabelName: "tier", LabelValue: "flash",
+				MaxWait: 30 * time.Minute, Poll: time.Second,
+			}
+
+			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "train"}})
+
+			after := &corev1.Pod{}
+			if err := c.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "train"}, after); err != nil {
+				t.Fatal(err)
+			}
+			var reasons []string
+			for len(events.Events) > 0 {
+				reasons = append(reasons, strings.Fields(<-events.Events)[1])
+			}
+			got := result{
+				gated:   r.hasGate(after),
+				task:    after.Annotations[prefix+"/task"],
+				labels:  q.labels,
+				started: q.started,
+				requeue: res.RequeueAfter > 0,
+				events:  reasons,
+				err:     err != nil,
+			}
+			if tt.want.labels == nil {
+				tt.want.labels = quobyte.Labels{}
+			}
+			if got.gated != tt.want.gated || got.task != tt.want.task || got.requeue != tt.want.requeue || got.err != tt.want.err ||
+				!reflect.DeepEqual(got.labels, tt.want.labels) || !slices.EqualFunc(got.started, tt.want.started, slices.Equal) ||
+				!slices.Equal(got.events, tt.want.events) {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+			if !tt.pod.noGate && !slices.ContainsFunc(after.Spec.SchedulingGates, func(g corev1.PodSchedulingGate) bool {
+				return g.Name == "example.com/other"
+			}) {
+				t.Error("removed a gate that isn't ours")
+			}
+		})
+	}
+}
+
+func TestPrewarmPodGone(t *testing.T) {
+	r := &Prewarm{Client: fake.NewClientBuilder().Build(), Prefix: prefix}
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "gone"}})
+	if err != nil || res.RequeueAfter != 0 {
+		t.Errorf("got %+v, %v", res, err)
+	}
+}

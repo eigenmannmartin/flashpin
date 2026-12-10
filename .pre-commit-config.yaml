@@ -25,16 +25,9 @@ repos:
 
   - repo: local
     hooks:
-      - id: helm-lint
-        name: helm lint
-        entry: helm lint --strict charts/flashpin
+      - id: lint-chart
+        name: helm lint and kube-score
+        entry: make lint
         language: system
-        files: ^charts/flashpin/
-        pass_filenames: false
-      - id: kube-score
-        name: kube-score
-        entry: bash -c 'helm template flashpin charts/flashpin | kube-score score -'
-        language: golang
-        additional_dependencies: [github.com/zegl/kube-score/cmd/kube-score@v1.20.0]
         files: ^charts/flashpin/
         pass_filenames: false

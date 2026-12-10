@@ -1,0 +1,6 @@
+logLevel: debug
+unpinAfter: 10s
+quobyte:
+  api: http://quobyte-api.quobyte:7860
+  user: admin
+  password: quobyte
