@@ -4,6 +4,7 @@ namespace: quobyte
 resources:
   - setup.yaml
   - nodeports.yaml
+  - storageclass.yaml
 configMapGenerator:
   - name: quobyte-setup
     files:

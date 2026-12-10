@@ -1,12 +1,15 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: flashpin
+networking:
+  # Cilium, as kindnet doesn't enforce NetworkPolicies.
+  disableDefaultCNI: true
 nodes:
   - role: control-plane
     # quobyte-cluster 1.0.3 requires Kubernetes < 1.37
     image: kindest/node:v1.36.4
     # Quobyte only uses device directories that are mount points on a real
-    # disk, not tmpfs. Data devices need ~20G free there to accept new files.
+    # disk, not tmpfs; devices.sh mounts an image for each.
     extraMounts:
       - hostPath: /var/lib/docker/quobyte/meta0
         containerPath: /var/lib/quobyte/devices/meta0
