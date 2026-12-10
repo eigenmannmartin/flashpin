@@ -17,6 +17,8 @@ permissions:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yaml
+    # Codecov needs its token on main, a protected branch.
+    secrets: inherit
 
   release:
     needs: ci
