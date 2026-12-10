@@ -10,20 +10,13 @@ kind: Namespace
 metadata:
   name: flashpin-e2e-unmanaged
 ---
-# Nothing provisions it; the webhook only looks at the provisioner name.
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: flashpin-e2e-quobyte
-provisioner: csi.quobyte.com
----
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: data
   namespace: flashpin-e2e
 spec:
-  storageClassName: flashpin-e2e-quobyte
+  storageClassName: quobyte
   accessModes: [ReadWriteMany]
   resources:
     requests:
@@ -46,7 +39,82 @@ metadata:
   name: data
   namespace: flashpin-e2e-unmanaged
 spec:
-  storageClassName: flashpin-e2e-quobyte
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Placement on an empty volume always succeeds.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: filled
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fill
+  namespace: flashpin-e2e
+spec:
+  restartPolicy: OnFailure
+  containers:
+    - name: fill
+      image: busybox
+      command: [dd, if=/dev/zero, of=/data/file, bs=1M, count=20]
+      volumeMounts: [{name: filled, mountPath: /data}]
+  volumes: [{name: filled, persistentVolumeClaim: {claimName: filled}}]
+---
+# Quobyte API of the flaky operator; tests take it down via the selector.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flashpin-e2e-api
+  namespace: quobyte
+spec:
+  selector:
+    app: quobyte-api
+  ports:
+    - port: 7860
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: unpin
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: flaky
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
   accessModes: [ReadWriteMany]
   resources:
     requests:
