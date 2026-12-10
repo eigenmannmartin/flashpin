@@ -1,0 +1,193 @@
+package controller
+
+import (
+	"context"
+	"maps"
+	"reflect"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/eigenmannmartin/flashpin/internal/quobyte"
+)
+
+func usingPods(pods map[string]corev1.PodPhase) []client.Object {
+	var objs []client.Object
+	for c, phase := range pods {
+		p := pod{mounted: []string{c}, noGate: true}.build()
+		p.Name = "uses-" + c
+		p.Status.Phase = phase
+		objs = append(objs, p)
+	}
+	return objs
+}
+
+func TestUnpinSweep(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	long, recent := now.Add(-2*time.Hour), now.Add(-10*time.Minute)
+	unusedSince := func(at time.Time) map[string]string {
+		l := maps.Clone(pinned)
+		l[UnusedSinceLabel] = formatUnix(at)
+		return l
+	}
+
+	tests := []struct {
+		name    string
+		labels  quobyte.Labels
+		pods    map[string]corev1.PodPhase // claim -> phase, in the cache
+		apiPods map[string]corev1.PodPhase // not in the cache yet
+		pending map[string]string
+		ended   map[string]time.Time // CSI handle -> when its pod ended
+		failAt  string
+
+		want    quobyte.Labels
+		wantErr bool
+	}{
+		{
+			name: "in use",
+			pods: map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			want: quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name:   "in use again",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pods:   map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			want:   quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name:   "gated pods count",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pods:   map[string]corev1.PodPhase{"dataset": corev1.PodPending},
+			want:   quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name: "newly unused",
+			want: quobyte.Labels{"vol-dataset": unusedSince(now)},
+		},
+		{
+			name:   "unused for a while",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(recent)},
+			want:   quobyte.Labels{"vol-dataset": unusedSince(recent)},
+		},
+		{
+			name:   "unused long enough",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pods:   map[string]corev1.PodPhase{"dataset": corev1.PodSucceeded},
+			want:   quobyte.Labels{},
+		},
+		{
+			name:   "in use through another claim on the same volume",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pods:   map[string]corev1.PodPhase{"alias": corev1.PodRunning},
+			want:   quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name:   "labelled by another operator",
+			labels: quobyte.Labels{"vol-models": {OwnerLabel: "other", "tier": "flash", UnusedSinceLabel: formatUnix(long)}},
+			want:   quobyte.Labels{"vol-models": {OwnerLabel: "other", "tier": "flash", UnusedSinceLabel: formatUnix(long)}},
+		},
+		{
+			name:    "still being moved",
+			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pending: map[string]string{"vol-dataset": "5"},
+			want:    quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name:    "pod not in the cache yet",
+			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
+			apiPods: map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			want:    quobyte.Labels{"vol-dataset": unusedSince(long)},
+		},
+		{
+			name:  "pod ended between two checks",
+			ended: map[string]time.Time{"tenant|vol-dataset": recent},
+			want:  quobyte.Labels{"vol-dataset": unusedSince(recent)},
+		},
+		{
+			name:   "pod ended after the volume was unused",
+			labels: quobyte.Labels{"vol-dataset": unusedSince(long)},
+			ended:  map[string]time.Time{"tenant|vol-dataset|subdir": recent},
+			want:   quobyte.Labels{"vol-dataset": unusedSince(recent)},
+		},
+		{
+			name:    "labels can't be listed",
+			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
+			ended:   map[string]time.Time{"tenant|vol-dataset": recent},
+			failAt:  "list",
+			want:    quobyte.Labels{"vol-dataset": unusedSince(long)},
+			wantErr: true,
+		},
+		{
+			name:    "volume can't be resolved",
+			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
+			pods:    map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			failAt:  "resolve",
+			want:    quobyte.Labels{"vol-dataset": unusedSince(long)},
+			wantErr: true,
+		},
+		{
+			name:    "label can't be removed",
+			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
+			failAt:  "unlabel",
+			want:    quobyte.Labels{"vol-dataset": unusedSince(long)},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cached := append([]client.Object{
+				claim("dataset", "pv-dataset"),
+				claim("alias", "pv-alias"),
+				volume("pv-dataset", driver, "tenant|vol-dataset"),
+				volume("pv-alias", driver, "tenant|vol-dataset|subdir"),
+			}, usingPods(tt.pods)...)
+			all := append(append([]client.Object{}, cached...), usingPods(tt.apiPods)...)
+
+			labels := tt.labels
+			if labels == nil {
+				labels = quobyte.Labels{"vol-dataset": pinned}
+			}
+			q := &fakeQuobyte{labels: quobyte.Labels{}, pending: tt.pending, failAt: tt.failAt}
+			for v, l := range labels {
+				q.labels[v] = maps.Clone(l)
+			}
+			r := &Unpin{
+				Client:    fake.NewClientBuilder().WithObjects(cached...).Build(),
+				APIReader: fake.NewClientBuilder().WithObjects(all...).Build(),
+				Quobyte:   q,
+				Prefix:    prefix, Driver: driver, LabelName: "tier", After: time.Hour,
+			}
+			r.noteEnded(tt.ended)
+
+			err := r.Sweep(context.Background(), now)
+
+			if !reflect.DeepEqual(q.labels, tt.want) || (err != nil) != tt.wantErr {
+				t.Errorf("labels %v, err %v; want %v", q.labels, err, tt.want)
+			}
+			if err != nil && !reflect.DeepEqual(r.ended, tt.ended) {
+				t.Errorf("ended = %v after a failed check, want %v", r.ended, tt.ended)
+			}
+		})
+	}
+}
+
+func TestUnpinPodEnded(t *testing.T) {
+	r := &Unpin{
+		Client: fake.NewClientBuilder().WithObjects(
+			claim("dataset", "pv-dataset"), claim("scratch", "pv-scratch"),
+			volume("pv-dataset", driver, "tenant|vol-dataset"), volume("pv-scratch", "rancher.io/local-path", "local"),
+		).Build(),
+		Driver: driver,
+	}
+	at := time.Unix(1_800_000_000, 0)
+	r.podEnded(context.Background(), pod{mounted: []string{"dataset", "scratch", "gone"}}.build(), at)
+	r.podEnded(context.Background(), pod{mounted: []string{"dataset"}}.build(), at.Add(-time.Minute))
+
+	if want := map[string]time.Time{"tenant|vol-dataset": at}; !reflect.DeepEqual(r.ended, want) {
+		t.Errorf("ended = %v, want %v", r.ended, want)
+	}
+}

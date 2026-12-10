@@ -1,0 +1,8 @@
+quobyte:
+  version: 4
+  apiURL: http://quobyte-api.quobyte.svc.cluster.local:7860
+  clientMountPoint: /home/quobyte
+  mapHostCertsIntoContainer: false
+  enableVolumeMetrics: false
+  podKiller:
+    enable: false

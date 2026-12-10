@@ -1,0 +1,3 @@
+quobyte:
+  registry: quobyte.quobyte.svc.cluster.local
+  clientImagePullPolicy: IfNotPresent

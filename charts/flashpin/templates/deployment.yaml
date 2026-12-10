@@ -41,10 +41,38 @@ spec:
             - --flash-label={{ .Values.flashLabel }}
             - --prefix={{ .Values.prefix }}
             - --quobyte-driver={{ .Values.quobyteDriver }}
+            - --quobyte-api={{ required "quobyte.api is required" .Values.quobyte.api }}
+            - --max-wait={{ .Values.maxWait }}
+            - --unpin-after={{ .Values.unpinAfter }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --health-probe-bind-address=:{{ .Values.probes.port }}
             - --webhook-port={{ .Values.webhook.port }}
             - --webhook-cert-dir=/tmp/k8s-webhook-server/serving-certs
+          env:
+            - name: QUOBYTE_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flashpin.quobyteSecretName" . }}
+                  key: accessKeyId
+                  optional: true
+            - name: QUOBYTE_ACCESS_KEY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flashpin.quobyteSecretName" . }}
+                  key: accessKeySecret
+                  optional: true
+            - name: QUOBYTE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flashpin.quobyteSecretName" . }}
+                  key: user
+                  optional: true
+            - name: QUOBYTE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flashpin.quobyteSecretName" . }}
+                  key: password
+                  optional: true
           ports:
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
@@ -67,6 +95,7 @@ spec:
               port: probes
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:

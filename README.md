@@ -42,7 +42,8 @@ spec:
 ```
 
 The pod stays pending until `dataset` and `models` are on flash, then it starts;
-`scratch` is left as it is. Once no pod uses them anymore, normal tiering applies again.
+`scratch` is left as it is. Once no pod has used them for an hour (`unpinAfter`), the label
+is removed and normal tiering applies again.
 
 The prefix of the annotation and gate and the label are configurable.
 
@@ -53,16 +54,14 @@ flashpin needs [cert-manager](https://cert-manager.io) for its webhook certifica
 ```bash
 helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
   --namespace cert-manager --create-namespace --set crds.enabled=true
-helm install flashpin oci://ghcr.io/eigenmannmartin/charts/flashpin \
-  --namespace flashpin-system --create-namespace
-```
 
-To only handle pods in some namespaces, select them by label:
-
-```bash
+kubectl create namespace flashpin-system
+kubectl -n flashpin-system create secret generic quobyte \
+  --from-literal=user=flashpin --from-literal=password=...
 helm install flashpin oci://ghcr.io/eigenmannmartin/charts/flashpin \
-  --namespace flashpin-system --create-namespace \
-  --set webhook.namespaceSelector.matchLabels.flashpin=enabled
+  --namespace flashpin-system \
+  --set quobyte.api=http://quobyte-api.quobyte:7860 \
+  --set quobyte.existingSecret=quobyte
 ```
 
 Settings are documented in [`values.yaml`](charts/flashpin/values.yaml). Images are
@@ -73,8 +72,8 @@ published to `ghcr.io/eigenmannmartin/flashpin`.
 ```bash
 make dev        # build and deploy to the dev cluster, redeploy on change
 make test       # go vet and unit tests
-make generate   # deepcopy, CRDs and RBAC
-make lint       # helm lint
+make generate   # RBAC
+make lint       # helm lint and kube-score, per chart environment
 make e2e        # deploy and run the end-to-end tests against the current cluster
 ```
 

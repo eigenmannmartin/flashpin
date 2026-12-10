@@ -23,6 +23,22 @@ flashLabel: tier=flash
 # their PV, unbound ones by the provisioner of their storage class.
 quobyteDriver: csi.quobyte.com
 
+quobyte:
+  # e.g. http://quobyte-api.quobyte:7860
+  api: ""
+  # Secret with accessKeyId and accessKeySecret, or user and password.
+  existingSecret: ""
+  # Used to create the Secret if existingSecret is empty.
+  accessKeyId: ""
+  accessKeySecret: ""
+  user: ""
+  password: ""
+
+# A pod starts anyway after waiting this long.
+maxWait: 30m
+# The label is removed once no pod has used the volume for this long.
+unpinAfter: 1h
+
 serviceAccount:
   create: true
   # Generated from the fullname if empty.

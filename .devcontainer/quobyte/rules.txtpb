@@ -32,3 +32,10 @@ policy_rule {
   scope { volume { label_pattern { name_regex: "^tier$" value_regex: "^flash$" } } }
   policies { file_tag_based_placement { required_tag: "ssd" soften_tag_requirements: false } }
 }
+# e2e: no device has this tag, so placement fails.
+policy_rule {
+  name: "flashpin-unsatisfiable"
+  enabled: true
+  scope { volume { label_pattern { name_regex: "^tier$" value_regex: "^nowhere$" } } }
+  policies { file_tag_based_placement { required_tag: "nowhere" soften_tag_requirements: false } }
+}

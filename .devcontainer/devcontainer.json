@@ -8,7 +8,7 @@
     "ghcr.io/rio/features/skaffold:2": {},
     "ghcr.io/rio/features/k9s:1": {},
     "ghcr.io/devcontainers/features/python:1": { "version": "os-provided", "toolsToInstall": "pre-commit" },
-    "ghcr.io/devcontainers-extra/features/apt-get-packages:1": { "packages": "bats" }
+    "ghcr.io/devcontainers-extra/features/apt-get-packages:1": { "packages": "bats,parallel" }
   },
   "hostRequirements": { "cpus": 4, "memory": "8gb" },
   "forwardPorts": [8080, 7860],
@@ -18,12 +18,13 @@
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
   "postAttachCommand": "pre-commit install --install-hooks",
-  "postStartCommand": "docker start flashpin-control-plane >/dev/null 2>&1 || true",
+  "postStartCommand": "bash .devcontainer/devices.sh && (docker start flashpin-control-plane >/dev/null 2>&1 || true)",
   "customizations": {
     "vscode": {
       "extensions": [
         "golang.go",
-        "ms-kubernetes-tools.vscode-kubernetes-tools"
+        "ms-kubernetes-tools.vscode-kubernetes-tools",
+        "ms-vscode.makefile-tools"
       ]
     }
   }

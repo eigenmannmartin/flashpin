@@ -27,6 +27,20 @@
     "prefix": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
     "flashLabel": { "type": "string", "pattern": "^[^=\\s]+=[^=\\s]+$" },
     "quobyteDriver": { "type": "string", "minLength": 1 },
+    "quobyte": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "api": { "type": "string", "pattern": "^(https?://.+)?$" },
+        "existingSecret": { "type": "string" },
+        "accessKeyId": { "type": "string" },
+        "accessKeySecret": { "type": "string" },
+        "user": { "type": "string" },
+        "password": { "type": "string" }
+      }
+    },
+    "maxWait": { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" },
+    "unpinAfter": { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$" },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,

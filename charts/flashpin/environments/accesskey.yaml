@@ -1,0 +1,8 @@
+prefix: accesskey.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+quobyte:
+  accessKeyId: flashpine2eaccesskey
+  accessKeySecret: flashpine2eaccesskeysecret0123456789abcd

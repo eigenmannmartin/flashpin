@@ -46,3 +46,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "flashpin.webhookSecretName" -}}
   {{- printf "%s-webhook-tls" (include "flashpin.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
+
+{{- define "flashpin.quobyteSecretName" -}}
+  {{- .Values.quobyte.existingSecret | default (printf "%s-quobyte" (include "flashpin.fullname" .) | trunc 63 | trimSuffix "-") }}
+{{- end }}

@@ -1,0 +1,6 @@
+prefix: unsatisfiable.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+flashLabel: tier=nowhere

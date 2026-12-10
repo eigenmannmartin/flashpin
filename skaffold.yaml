@@ -14,12 +14,9 @@ build:
           paths: [go.mod, go.sum, "**/*.go"]
 deploy:
   helm:
-    hooks:
-      before:
-        - host:
-            command: [make, crds]
     releases:
-      - name: flashpin
+      - &release
+        name: flashpin
         chartPath: charts/flashpin
         namespace: flashpin-system
         createNamespace: true
@@ -28,11 +25,34 @@ deploy:
           image.tag: "{{.IMAGE_TAG_flashpin_operator}}"
         setValues:
           image.pullPolicy: IfNotPresent
-          logLevel: debug
+        valuesFiles: [&ci charts/flashpin/environments/ci.yaml]
 profiles:
   # Only labelled namespaces are managed, so the tests can check one that isn't.
+  # More releases with their own prefix cover other credentials and failures.
   - name: e2e
     patches:
+      # Some releases stay unready on purpose; setup_suite waits for the others.
+      - op: add
+        path: /deploy/statusCheck
+        value: false
       - op: add
         path: /deploy/helm/releases/0/setValues/webhook.namespaceSelector.matchLabels.flashpin
         value: enabled
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-accesskey, valuesFiles: [*ci, charts/flashpin/environments/accesskey.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-bad-password, valuesFiles: [*ci, charts/flashpin/environments/bad-password.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-bad-accesskey, valuesFiles: [*ci, charts/flashpin/environments/bad-accesskey.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-unreachable, valuesFiles: [*ci, charts/flashpin/environments/unreachable.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-flaky, valuesFiles: [*ci, charts/flashpin/environments/flaky.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-unsatisfiable, valuesFiles: [*ci, charts/flashpin/environments/unsatisfiable.yaml]}
