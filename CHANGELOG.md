@@ -1,3 +1,13 @@
+## [1.0.0](https://github.com/eigenmannmartin/flashpin/compare/v0.2.0...v1.0.0) (2026-12-10)
+
+### ⚠ BREAKING CHANGES
+
+* **operator:** prewarm quobyte volumes before gated pods start
+
+### Features
+
+* **operator:** prewarm quobyte volumes before gated pods start ([e062611](https://github.com/eigenmannmartin/flashpin/commit/e062611e6983da5008d94ddc4576887435c504c3bb6b6841244e60b694c8925a))
+
 ## [0.2.0](https://github.com/eigenmannmartin/flashpin/compare/v0.1.0...v0.2.0) (2026-12-09)
 
 ### Features
