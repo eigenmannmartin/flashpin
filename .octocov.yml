@@ -1,0 +1,17 @@
+coverage:
+  paths: [cover.out]
+# Reports of main are kept as artifacts, so pull requests are compared with them.
+report:
+  if: is_default_branch
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+# Dependabot only gets a read-only token.
+comment:
+  if: is_pull_request && env.GITHUB_ACTOR != "dependabot[bot]"
+  updatePrevious: true
+  hideFooterLink: true
+summary:
+  hideFooterLink: true
