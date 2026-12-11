@@ -55,6 +55,19 @@ The prefix of the annotation and gate and the label are configurable.
 
 ## Install
 
+flashpin talks to the Quobyte API as its own user. It reads volume labels and tasks, sets
+and deletes volume labels and creates `ENFORCE_PLACEMENT` tasks (`getLabels`,
+`setLabels`, `deleteLabels`, `getTaskList`, `createTask`, `resolveTenantName`,
+`resolveVolumeName`, `getPolicyRules`). Create the user and, if you prefer, an access key:
+
+```bash
+qmgmt user config add flashpin "" SUPER_USER <password>
+qmgmt accesskey create MANAGEMENT_ACCESS_KEY flashpin
+```
+
+Put either `user` and `password`, or `accessKeyId` and `accessKeySecret` into the
+secret. The operator stays unready until the access rights are configured correctly.
+
 flashpin needs [cert-manager](https://cert-manager.io) for its webhook certificate.
 
 ```bash
