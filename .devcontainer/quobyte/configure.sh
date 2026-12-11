@@ -17,11 +17,15 @@ if ! rpc getUsers '{}' | grep -q user_name; then
   rpc acceptTermsAndConditions '{"version_of_terms_and_conditions": "August 14, 2020"}' >/dev/null
   rpc createUser '{"user_name": "admin", "password": "quobyte", "role": "SUPER_USER", "member_of_group": ["admin"]}' >/dev/null
 fi
+# The operator's own user. A super user, as the free license allows no other roles.
+if ! rpc getUsers '{}' | grep -q '"flashpin"'; then
+  rpc createUser '{"user_name": "flashpin", "password": "flashpin-e2e", "role": "SUPER_USER", "member_of_group": ["admin"]}' >/dev/null
+fi
 qmgmt user login admin quobyte
 # e2e access key, skipped if it exists.
 qmgmt -y accesskey import /dev/stdin <<'CSV'
 MANAGEMENT_ACCESS_KEY
-admin,flashpine2eaccesskey,flashpine2eaccesskeysecret0123456789abcd
+flashpin,flashpine2eoperator1,flashpine2eoperatorsecret0123456789abcde
 CSV
 
 set_tag() {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -144,15 +145,20 @@ func main() {
 }
 
 // quobyteReady keeps the operator unready while Quobyte can't be reached with
-// its credentials, so its webhook doesn't gate pods it can't prewarm.
+// its credentials, so its webhook doesn't gate pods it can't prewarm. Until it
+// passed once, it also checks the user may read what the operator needs.
 func quobyteReady(q quobyte.Client) healthz.Checker {
-	var failing atomic.Bool
+	var failing, checked atomic.Bool
 	log := ctrl.Log.WithName("quobyte")
 	return func(req *http.Request) error {
 		// Shorter than the probe's timeout, so the error says why.
 		ctx, cancel := context.WithTimeout(req.Context(), 3*time.Second)
 		defer cancel()
 		err := q.Ping(ctx)
+		if err == nil && !checked.Load() {
+			err = checkAccess(ctx, q)
+			checked.Store(err == nil)
+		}
 		if err != nil && !failing.Swap(true) {
 			log.Error(err, "Quobyte not ready")
 		}
@@ -161,4 +167,14 @@ func quobyteReady(q quobyte.Client) healthz.Checker {
 		}
 		return err
 	}
+}
+
+func checkAccess(ctx context.Context, q quobyte.Client) error {
+	if _, err := q.VolumeLabels(ctx); err != nil {
+		return fmt.Errorf("user can't read volume labels: %w", err)
+	}
+	if _, err := q.PendingPlacements(ctx); err != nil {
+		return fmt.Errorf("user can't list tasks: %w", err)
+	}
+	return nil
 }
