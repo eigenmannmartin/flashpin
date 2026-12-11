@@ -22,3 +22,5 @@ nodes:
         hostPort: 8080
       - containerPort: 30786
         hostPort: 7860
+      - containerPort: 30300
+        hostPort: 3000

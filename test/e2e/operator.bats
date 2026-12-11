@@ -23,3 +23,18 @@ leader() {
     sleep 1
   done
 }
+
+# proxy SERVICE PATH: GETs PATH from a service in the monitoring namespace.
+proxy() {
+  kubectl get --raw "/api/v1/namespaces/monitoring/services/$1/proxy$2"
+}
+
+@test "VictoriaMetrics scrapes the operator and Grafana has its dashboard" {
+  local i=0
+  until proxy vmsingle-monitoring-victoria-metrics-k8s-stack:8428 '/api/v1/query?query=count(flashpin_quobyte_requests_total)' |
+    grep -q '"value":\['; do
+    ((++i < 90)) || return 1
+    sleep 1
+  done
+  [[ $(proxy monitoring-grafana:80 '/api/search?query=flashpin') == *'"type":"dash-db"'* ]]
+}

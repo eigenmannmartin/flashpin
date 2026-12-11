@@ -7,6 +7,12 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
+
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 )
 
 const volUUID = "9a74d6ae-de7a-43cc-90a7-90cc9f4a0031"
@@ -172,6 +178,30 @@ func TestErrors(t *testing.T) {
 	unreachable := New("http://127.0.0.1:1", "admin", "secret")
 	if _, err := unreachable.EnforcePlacement(context.Background(), []string{volUUID}); err == nil {
 		t.Error("connection error not returned")
+	}
+}
+
+func observed(method string) uint64 {
+	m := &dto.Metric{}
+	_ = metrics.QuobyteRequestDuration.WithLabelValues(method).(prometheus.Metric).Write(m)
+	return m.GetHistogram().GetSampleCount()
+}
+
+func TestMetrics(t *testing.T) {
+	c, _ := server(t, map[string]any{"setLabels": "ENTITY_NOT_FOUND", "getPolicyRules": map[string]any{}})
+	ok := metrics.QuobyteRequests.WithLabelValues("getPolicyRules", "success")
+	failed := metrics.QuobyteRequests.WithLabelValues("setLabels", "error")
+	okBefore, failedBefore := testutil.ToFloat64(ok), testutil.ToFloat64(failed)
+	timed := observed("getPolicyRules") + observed("setLabels")
+
+	_ = c.Ping(context.Background())
+	_ = c.SetLabels(context.Background(), Labels{volUUID: {"tier": "flash"}})
+
+	if testutil.ToFloat64(ok) != okBefore+1 || testutil.ToFloat64(failed) != failedBefore+1 {
+		t.Error("calls not counted by method and result")
+	}
+	if n := observed("getPolicyRules") + observed("setLabels") - timed; n != 2 {
+		t.Errorf("%d calls timed, want 2", n)
 	}
 }
 

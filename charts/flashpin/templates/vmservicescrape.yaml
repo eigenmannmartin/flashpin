@@ -1,0 +1,23 @@
+{{- if .Values.metrics.vmServiceScrape.enabled }}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: {{ include "flashpin.fullname" . }}
+  labels:
+    {{- include "flashpin.labels" . | nindent 4 }}
+  {{- with .Values.metrics.vmServiceScrape.labels }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "flashpin.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+    - port: metrics
+      # Keeps the namespace and pod labels of gated pods instead of the operator's.
+      honorLabels: true
+  {{- with .Values.metrics.vmServiceScrape.interval }}
+      interval: {{ . }}
+  {{- end }}
+{{- end }}

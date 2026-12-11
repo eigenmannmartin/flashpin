@@ -1,0 +1,61 @@
+# Only what's needed to scrape flashpin and look at its dashboard.
+defaultDashboards:
+  enabled: false
+defaultRules:
+  create: false
+alertmanager:
+  enabled: false
+vmalert:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+kube-state-metrics:
+  enabled: false
+kubelet:
+  enabled: false
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+coreDns:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+
+vmsingle:
+  spec:
+    retentionPeriod: 1d
+    storage:
+      resources:
+        requests:
+          storage: 2Gi
+
+vmagent:
+  spec:
+    scrapeInterval: 10s
+
+defaultDatasources:
+  victoriametrics:
+    # The plugin datasource needs Grafana to download a plugin.
+    datasources:
+      - name: VictoriaMetrics
+        type: prometheus
+        access: proxy
+        uid: VictoriaMetrics
+        isDefault: true
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 30300
+  grafana.ini:
+    auth.anonymous:
+      enabled: true
+      org_role: Admin
+    auth:
+      disable_login_form: true
+  sidecar:
+    dashboards:
+      searchNamespace: ALL

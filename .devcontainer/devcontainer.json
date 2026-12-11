@@ -11,10 +11,11 @@
     "ghcr.io/devcontainers-extra/features/apt-get-packages:1": { "packages": "bats,parallel" }
   },
   "hostRequirements": { "cpus": 4, "memory": "8gb" },
-  "forwardPorts": [8080, 7860],
+  "forwardPorts": [8080, 7860, 3000],
   "portsAttributes": {
     "8080": { "label": "Quobyte web console" },
-    "7860": { "label": "Quobyte API" }
+    "7860": { "label": "Quobyte API" },
+    "3000": { "label": "Grafana" }
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
   "postAttachCommand": "pre-commit install --install-hooks",
