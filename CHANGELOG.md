@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/eigenmannmartin/flashpin/compare/v1.0.0...v1.1.0) (2026-12-11)
+
+### Features
+
+* **operator:** elect a leader so several replicas can run ([87fa2d5](https://github.com/eigenmannmartin/flashpin/commit/87fa2d51664c499ea3c8598e681798c1e5c222124037431083a90cc212ba664a))
+
 ## [1.0.0](https://github.com/eigenmannmartin/flashpin/compare/v0.2.0...v1.0.0) (2026-12-10)
 
 ### ⚠ BREAKING CHANGES
