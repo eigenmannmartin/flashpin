@@ -29,16 +29,22 @@ spec:
     - name: train
       image: busybox
       volumeMounts:
-        - { name: data, mountPath: /data }
-        - { name: models, mountPath: /models }
-        - { name: scratch, mountPath: /scratch }
+        - name: data
+          mountPath: /data
+        - name: models
+          mountPath: /models
+        - name: scratch
+          mountPath: /scratch
   volumes:
     - name: data
-      persistentVolumeClaim: { claimName: dataset }
+      persistentVolumeClaim:
+        claimName: dataset
     - name: models
-      persistentVolumeClaim: { claimName: models }
+      persistentVolumeClaim:
+        claimName: models
     - name: scratch
-      persistentVolumeClaim: { claimName: scratch }
+      persistentVolumeClaim:
+        claimName: scratch
 ```
 
 The pod stays pending until `dataset` and `models` are on flash, then it starts;
@@ -49,17 +55,12 @@ The prefix of the annotation and gate and the label are configurable.
 
 ## Install
 
-flashpin needs [cert-manager](https://cert-manager.io) for its webhook certificate:
+flashpin needs [cert-manager](https://cert-manager.io) for its webhook certificate.
 
 ```bash
-helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-  --namespace cert-manager --create-namespace --set crds.enabled=true
-
-kubectl create namespace flashpin-system
-kubectl -n flashpin-system create secret generic quobyte \
+kubectl create secret generic quobyte \
   --from-literal=user=flashpin --from-literal=password=...
 helm install flashpin oci://ghcr.io/eigenmannmartin/charts/flashpin \
-  --namespace flashpin-system \
   --set quobyte.api=http://quobyte-api.quobyte:7860 \
   --set quobyte.existingSecret=quobyte
 ```

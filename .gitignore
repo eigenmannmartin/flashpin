@@ -40,3 +40,5 @@ bin/
 dist/
 
 test-results/
+_site/
+.cache/

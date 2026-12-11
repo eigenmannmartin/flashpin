@@ -7,7 +7,7 @@ KUBE_SCORE ?= go run github.com/zegl/kube-score/cmd/kube-score@v1.20.0
 E2E_JOBS ?= 8
 CHART := charts/flashpin
 
-.PHONY: generate lint test build dev deploy e2e e2e-run
+.PHONY: generate lint test build dev deploy e2e e2e-run site
 
 generate:
 	$(CONTROLLER_GEN) rbac:roleName=flashpin paths=./... output:rbac:artifacts:config=config/rbac
@@ -40,3 +40,6 @@ e2e:
 e2e-run:
 	mkdir -p test-results
 	bats --jobs $(E2E_JOBS) --timing --print-output-on-failure --report-formatter junit --output test-results test/e2e
+
+site:
+	python3 .github/scripts/site.py
