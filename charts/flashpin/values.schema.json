@@ -16,6 +16,7 @@
       }
     },
     "replicas": { "type": "integer", "minimum": 1 },
+    "shutdownDelaySeconds": { "type": "integer", "minimum": 0 },
     "imagePullSecrets": {
       "type": "array",
       "items": {
