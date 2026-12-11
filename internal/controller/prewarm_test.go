@@ -32,6 +32,8 @@ const (
 
 type fakeQuobyte struct {
 	labels  quobyte.Labels
+	sizes   map[string]int64 // data; replicas take three times that on disk
+	free    int64
 	pending map[string]string
 	started [][]string
 	state   quobyte.TaskState
@@ -91,6 +93,24 @@ func (f *fakeQuobyte) VolumeLabels(context.Context) (quobyte.Labels, error) {
 }
 
 func (f *fakeQuobyte) Ping(context.Context) error { return nil }
+
+func (f *fakeQuobyte) VolumeSizes(_ context.Context, volumes []string) (map[string]quobyte.VolumeSize, error) {
+	if f.failAt == "size" {
+		return nil, errAPI
+	}
+	sizes := map[string]quobyte.VolumeSize{}
+	for _, v := range volumes {
+		sizes[v] = quobyte.VolumeSize{Data: f.sizes[v], Disk: 3 * f.sizes[v]}
+	}
+	return sizes, nil
+}
+
+func (f *fakeQuobyte) FreeSpace(_ context.Context, tag string) (int64, error) {
+	if f.failAt == "free" || tag != "ssd" {
+		return 0, errAPI
+	}
+	return f.free, nil
+}
 
 func (f *fakeQuobyte) PendingPlacements(context.Context) (map[string]string, error) {
 	if f.failAt == "pending" {
@@ -177,9 +197,14 @@ type result struct {
 }
 
 func TestPrewarm(t *testing.T) {
+	const gi = int64(1) << 30
 	tests := []struct {
 		name    string
 		pod     pod
+		labels  quobyte.Labels
+		sizes   map[string]int64
+		maxSize int64
+		free    int64 // on flash; checked if set
 		pending map[string]string
 		state   quobyte.TaskState
 		failAt  string
@@ -310,6 +335,65 @@ func TestPrewarm(t *testing.T) {
 			want: result{task: "7", events: []string{"PrewarmTimeout"}},
 		},
 		{
+			name:    "volume over the size limit is not moved",
+			pod:     pod{claims: "dataset,models", mounted: []string{"dataset", "models"}},
+			sizes:   map[string]int64{"vol-dataset": 2048 * gi, "vol-models": gi},
+			maxSize: 1024 * gi,
+			want: result{gated: true, task: "7", requeue: true, events: []string{"OverLimit", "Prewarming"},
+				labels:  quobyte.Labels{"vol-models": pinned},
+				started: [][]string{{"vol-models"}},
+			},
+		},
+		{
+			name:    "all volumes over the size limit",
+			pod:     pod{claims: "dataset", mounted: []string{"dataset"}},
+			sizes:   map[string]int64{"vol-dataset": 2048 * gi},
+			maxSize: 1024 * gi,
+			want:    result{events: []string{"OverLimit"}},
+		},
+		{
+			name:  "only what fits on flash is moved",
+			pod:   pod{claims: "dataset,models", mounted: []string{"dataset", "models"}},
+			sizes: map[string]int64{"vol-dataset": 4 * gi, "vol-models": gi},
+			free:  12 * gi,
+			want: result{gated: true, task: "7", requeue: true, events: []string{"OverLimit", "Prewarming"},
+				labels:  quobyte.Labels{"vol-models": pinned},
+				started: [][]string{{"vol-models"}},
+			},
+		},
+		{
+			name:   "volumes already on flash need no space",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			labels: quobyte.Labels{"vol-dataset": pinned},
+			sizes:  map[string]int64{"vol-dataset": 4 * gi},
+			free:   gi,
+			want: result{gated: true, task: "7", requeue: true, events: []string{"Prewarming"},
+				labels:  quobyte.Labels{"vol-dataset": pinned},
+				started: [][]string{{"vol-dataset"}},
+			},
+		},
+		{
+			name:  "nothing fits on flash",
+			pod:   pod{claims: "dataset", mounted: []string{"dataset"}},
+			sizes: map[string]int64{"vol-dataset": 4 * gi},
+			free:  12 * gi,
+			want:  result{events: []string{"OverLimit"}},
+		},
+		{
+			name:   "free space can't be read",
+			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
+			free:   gi,
+			failAt: "free",
+			want:   result{gated: true, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
+			name:    "sizes can't be read",
+			pod:     pod{claims: "dataset", mounted: []string{"dataset"}},
+			maxSize: 1024 * gi,
+			failAt:  "size",
+			want:    result{gated: true, requeue: true, events: []string{"QuobyteError"}},
+		},
+		{
 			name: "pod without gate",
 			pod:  pod{claims: "dataset", mounted: []string{"dataset"}, noGate: true},
 		},
@@ -329,12 +413,19 @@ func TestPrewarm(t *testing.T) {
 				volume("pv-models", driver, "tenant|vol-models"),
 				volume("pv-scratch", "rancher.io/local-path", "local"),
 			).Build()
-			q := &fakeQuobyte{labels: quobyte.Labels{}, pending: tt.pending, state: tt.state, failAt: tt.failAt}
+			q := &fakeQuobyte{labels: quobyte.Labels{}, sizes: tt.sizes, free: tt.free, pending: tt.pending, state: tt.state, failAt: tt.failAt}
+			for v, l := range tt.labels {
+				q.labels[v] = maps.Clone(l)
+			}
 			events := record.NewFakeRecorder(10)
 			r := &Prewarm{
 				Client: c, Quobyte: q, Recorder: events,
 				Prefix: prefix, Driver: driver, LabelName: "tier", LabelValue: "flash",
 				MaxWait: 30 * time.Minute, Poll: time.Second,
+				MaxVolumeSize: tt.maxSize,
+			}
+			if tt.free > 0 {
+				r.FlashTag, r.FlashReserve = "ssd", gi
 			}
 
 			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "train"}})

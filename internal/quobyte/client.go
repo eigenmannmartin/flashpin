@@ -34,6 +34,14 @@ type Client interface {
 	Ping(ctx context.Context) error
 	// PendingPlacements maps volumes to the placement task that will move them.
 	PendingPlacements(ctx context.Context) (map[string]string, error)
+	VolumeSizes(ctx context.Context, volumeUUIDs []string) (map[string]VolumeSize, error)
+	// FreeSpace returns the free bytes on the online data devices with the tag.
+	FreeSpace(ctx context.Context, deviceTag string) (int64, error)
+}
+
+type VolumeSize struct {
+	// Data is what the files hold, Disk what they take on devices, replicas included.
+	Data, Disk int64
 }
 
 func Credentials(getenv func(string) string) (id, secret string, err error) {
@@ -147,6 +155,57 @@ func (c *client) VolumeLabels(ctx context.Context) (Labels, error) {
 		labels[l.EntityID][l.Name] = l.Value
 	}
 	return labels, nil
+}
+
+func (c *client) VolumeSizes(ctx context.Context, volumeUUIDs []string) (map[string]VolumeSize, error) {
+	sizes := map[string]VolumeSize{}
+	if len(volumeUUIDs) == 0 {
+		return sizes, nil
+	}
+	var resp struct {
+		Volume []struct {
+			UUID string `json:"volume_uuid"`
+			Data int64  `json:"used_logical_space_bytes"`
+			Disk int64  `json:"used_disk_space_bytes"`
+		} `json:"volume"`
+	}
+	if err := c.call(ctx, "getVolumeList", map[string]any{"volume_uuid": volumeUUIDs}, &resp); err != nil {
+		return nil, err
+	}
+	for _, v := range resp.Volume {
+		sizes[v.UUID] = VolumeSize{Data: v.Data, Disk: v.Disk}
+	}
+	return sizes, nil
+}
+
+func (c *client) FreeSpace(ctx context.Context, deviceTag string) (int64, error) {
+	var resp struct {
+		DeviceList struct {
+			Devices []struct {
+				Status  string   `json:"device_status"`
+				Tags    []string `json:"device_tags"`
+				Total   int64    `json:"total_disk_space_bytes"`
+				Used    int64    `json:"used_disk_space_bytes"`
+				Content []struct {
+					Type string `json:"content_type"`
+				} `json:"content"`
+			} `json:"devices"`
+		} `json:"device_list"`
+	}
+	if err := c.call(ctx, "getDeviceList", map[string]any{}, &resp); err != nil {
+		return 0, err
+	}
+	var free int64
+	for _, d := range resp.DeviceList.Devices {
+		data := false
+		for _, content := range d.Content {
+			data = data || content.Type == "DATA"
+		}
+		if d.Status == "ONLINE" && data && slices.Contains(d.Tags, deviceTag) && d.Total > d.Used {
+			free += d.Total - d.Used
+		}
+	}
+	return free, nil
 }
 
 func (c *client) Ping(ctx context.Context) error {

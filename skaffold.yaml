@@ -38,6 +38,16 @@ profiles:
       - op: add
         path: /deploy/helm/releases/0/setValues/webhook.namespaceSelector.matchLabels.flashpin
         value: enabled
+      # Below the volume the fill pod writes, so the tests can check it isn't moved.
+      - op: add
+        path: /deploy/helm/releases/0/setValues/limits.maxVolumeSize
+        value: 10Mi
+      - op: add
+        path: /deploy/helm/releases/0/setValues/limits.flashDeviceTag
+        value: ssd
+      - op: add
+        path: /deploy/helm/releases/0/setValues/limits.flashReserve
+        value: 1Gi
       # Two replicas, so the tests can check that another one takes over.
       - op: add
         path: /deploy/helm/releases/0/setValues/replicas
@@ -60,3 +70,6 @@ profiles:
       - op: add
         path: /deploy/helm/releases/-
         value: {<<: *release, name: flashpin-unsatisfiable, valuesFiles: [*ci, charts/flashpin/environments/unsatisfiable.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-flash-full, valuesFiles: [*ci, charts/flashpin/environments/flash-full.yaml]}

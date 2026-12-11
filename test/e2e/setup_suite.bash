@@ -7,7 +7,8 @@ setup_suite() {
   # from testdata.yaml exists.
   kubectl apply -f "$BATS_TEST_DIRNAME/testdata.yaml"
   kubectl -n "${FLASHPIN_NAMESPACE:-flashpin-system}" wait --for=condition=Available --timeout=3m \
-    deployment/flashpin deployment/flashpin-accesskey deployment/flashpin-flaky deployment/flashpin-unsatisfiable
+    deployment/flashpin deployment/flashpin-accesskey deployment/flashpin-flaky deployment/flashpin-unsatisfiable \
+    deployment/flashpin-flash-full
 }
 
 teardown_suite() {

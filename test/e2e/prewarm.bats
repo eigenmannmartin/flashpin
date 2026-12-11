@@ -133,3 +133,39 @@ unready() {
     sleep 1
   done
 }
+
+@test "a volume over the size limit is not moved, its pod starts right away" {
+  local i=0 pv
+  kubectl -n "$E2E_NAMESPACE" wait pod/fill --for=jsonpath='{.status.phase}'=Succeeded --timeout=2m
+  # Quobyte counts the written data a little later.
+  pv=$(kubectl -n "$E2E_NAMESPACE" get pvc filled -o jsonpath='{.spec.volumeName}')
+  until qmgmt volume list | grep "$pv" | grep -q " MB "; do
+    ((++i < 120)) || return 1
+    sleep 1
+  done
+
+  [ "$(pod oversized filled filled)" = "$FLASHPIN_PREFIX/prewarm" ]
+  [[ $(event oversized OverLimit) == *"more than 10Mi"* ]]
+  ready oversized
+  run ! labelled filled
+}
+
+@test "a volume in use gets its flash label back" {
+  prewarmed relabel relabel
+  local i=0
+  qmgmt label delete VOLUME "$(volume relabel)" "${FLASHPIN_LABEL%%=*}"
+  run ! labelled relabel
+
+  until labelled relabel; do
+    ((++i < 60)) || return 1
+    sleep 1
+  done
+}
+
+@test "a volume that doesn't fit on flash is not moved, its pod starts right away" {
+  export FLASHPIN_PREFIX=flash-full.flashpin.test
+  [ "$(pod flash-full full full)" = "$FLASHPIN_PREFIX/prewarm" ]
+  [[ $(event flash-full OverLimit) == *"on flash"*"free"* ]]
+  ready flash-full
+  run ! labelled full
+}

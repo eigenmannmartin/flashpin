@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -33,6 +34,8 @@ import (
 func main() {
 	var metricsAddr, probeAddr, flashLabel, prefix, quobyteAPI string
 	var maxWait, unpinAfter time.Duration
+	var maxVolumeSize, flashReserve int64 = 10 << 40, 0
+	var flashTag string
 	var leaderElect bool
 	wh := webhook.Options{}
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address (0 disables).")
@@ -43,6 +46,9 @@ func main() {
 	flag.StringVar(&quobyteAPI, "quobyte-api", "", "Quobyte API URL, e.g. http://quobyte-api.quobyte:7860. Credentials are read from QUOBYTE_ACCESS_KEY_ID and QUOBYTE_ACCESS_KEY_SECRET, or QUOBYTE_USER and QUOBYTE_PASSWORD.")
 	flag.DurationVar(&maxWait, "max-wait", 30*time.Minute, "How long a pod waits for its volumes at most before it starts anyway.")
 	flag.DurationVar(&unpinAfter, "unpin-after", time.Hour, "How long no pod may use a volume before its label is removed again.")
+	flag.Func("max-volume-size", "Volumes holding more data than this aren't moved to flash; 0 for no limit.", quantity(&maxVolumeSize))
+	flag.StringVar(&flashTag, "flash-device-tag", "", "Tag of the flash devices, e.g. ssd. If set, volumes are only moved if --flash-reserve stays free on them.")
+	flag.Func("flash-reserve", "Space, e.g. 1Ti, that must stay free on the flash devices.", quantity(&flashReserve))
 	flag.BoolVar(&leaderElect, "leader-elect", true, "Only prewarm and unpin in the replica holding the lease named after the prefix; all replicas serve the webhook.")
 	flag.IntVar(&wh.Port, "webhook-port", 9443, "Webhook server port.")
 	flag.StringVar(&wh.CertDir, "webhook-cert-dir", "/tmp/k8s-webhook-server/serving-certs", "Directory the webhook serving cert (tls.crt, tls.key) is mounted at.")
@@ -116,20 +122,25 @@ func main() {
 		LabelValue: labelValue,
 		MaxWait:    maxWait,
 		Poll:       5 * time.Second,
+
+		MaxVolumeSize: maxVolumeSize,
+		FlashTag:      flashTag,
+		FlashReserve:  flashReserve,
 	}).SetupWithManager(mgr)
 	if err != nil {
 		log.Error(err, "unable to set up prewarm controller")
 		os.Exit(1)
 	}
 	err = mgr.Add(&controller.Unpin{
-		Client:    mgr.GetClient(),
-		APIReader: mgr.GetAPIReader(),
-		Informers: mgr.GetCache(),
-		Quobyte:   q,
-		Prefix:    prefix,
-		Driver:    wh.QuobyteDriver,
-		LabelName: labelName,
-		After:     unpinAfter,
+		Client:     mgr.GetClient(),
+		APIReader:  mgr.GetAPIReader(),
+		Informers:  mgr.GetCache(),
+		Quobyte:    q,
+		Prefix:     prefix,
+		Driver:     wh.QuobyteDriver,
+		LabelName:  labelName,
+		LabelValue: labelValue,
+		After:      unpinAfter,
 	})
 	if err != nil {
 		log.Error(err, "unable to set up unpin")
@@ -177,4 +188,19 @@ func checkAccess(ctx context.Context, q quobyte.Client) error {
 		return fmt.Errorf("user can't list tasks: %w", err)
 	}
 	return nil
+}
+
+// quantity parses a size like 10Ti into bytes.
+func quantity(dst *int64) func(string) error {
+	return func(s string) error {
+		q, err := resource.ParseQuantity(s)
+		if err != nil {
+			return err
+		}
+		if q.Sign() < 0 {
+			return fmt.Errorf("%s is negative", s)
+		}
+		*dst = q.Value()
+		return nil
+	}
 }
