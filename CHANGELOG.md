@@ -1,3 +1,9 @@
+## [1.1.2](https://github.com/eigenmannmartin/flashpin/compare/v1.1.1...v1.1.2) (2026-12-11)
+
+### Bug Fixes
+
+* **operator:** add auth-check on startup ([336f4de](https://github.com/eigenmannmartin/flashpin/commit/336f4de83738298251b95e27d3b8c920a76079ab7ca3d878eb83c933f51a2a89))
+
 ## [1.1.1](https://github.com/eigenmannmartin/flashpin/compare/v1.1.0...v1.1.1) (2026-12-11)
 
 ### Bug Fixes
