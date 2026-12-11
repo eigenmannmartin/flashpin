@@ -1,3 +1,9 @@
+## [1.1.1](https://github.com/eigenmannmartin/flashpin/compare/v1.1.0...v1.1.1) (2026-12-11)
+
+### Bug Fixes
+
+* **chart:** keep serving requests on shutdown ([d9a85ab](https://github.com/eigenmannmartin/flashpin/commit/d9a85abe8f69fee764d5f03d9cceb67b46052b5263ecbd881778aa913a434851))
+
 ## [1.1.0](https://github.com/eigenmannmartin/flashpin/compare/v1.0.0...v1.1.0) (2026-12-11)
 
 ### Features
