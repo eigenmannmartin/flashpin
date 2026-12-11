@@ -1,3 +1,9 @@
+## [1.3.0](https://github.com/eigenmannmartin/flashpin/compare/v1.2.0...v1.3.0) (2026-12-11)
+
+### Features
+
+* **operator:** add monitoring endpoint ([fadd0d5](https://github.com/eigenmannmartin/flashpin/commit/fadd0d57aeb87c56f9b905edc55c6d5dfca92798bdb095aa4113df3647b565cf))
+
 ## [1.2.0](https://github.com/eigenmannmartin/flashpin/compare/v1.1.2...v1.2.0) (2026-12-11)
 
 ### Features
