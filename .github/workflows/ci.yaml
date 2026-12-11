@@ -56,6 +56,11 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # octocov reads the report of main from artifacts and comments on the PR.
+      actions: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
 
@@ -73,11 +78,7 @@ jobs:
           detailed_summary: true
           include_passed: true
 
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: cover.out
+      - uses: k1LoW/octocov-action@v1
 
   e2e:
     runs-on: ubuntu-latest
