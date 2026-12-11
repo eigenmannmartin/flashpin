@@ -1,0 +1,9 @@
+prefix: timeout.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+maxWait: 30s
+quobyte:
+  # Taken down by the e2e tests for longer than maxWait.
+  api: http://flashpin-e2e-timeout-api.quobyte:7860

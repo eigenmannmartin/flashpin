@@ -73,3 +73,6 @@ profiles:
       - op: add
         path: /deploy/helm/releases/-
         value: {<<: *release, name: flashpin-flash-full, valuesFiles: [*ci, charts/flashpin/environments/flash-full.yaml]}
+      - op: add
+        path: /deploy/helm/releases/-
+        value: {<<: *release, name: flashpin-timeout, valuesFiles: [*ci, charts/flashpin/environments/timeout.yaml]}

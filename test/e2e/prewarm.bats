@@ -98,6 +98,18 @@ unready() {
   done
 }
 
+@test "a pod starts after maxWait while Quobyte stays down" {
+  export FLASHPIN_PREFIX=timeout.flashpin.test
+  api() { kubectl -n quobyte patch service flashpin-e2e-timeout-api -p "{\"spec\":{\"selector\":{\"app\":\"$1\"}}}"; }
+
+  [ "$(pod timeout timeout timeout)" = "$FLASHPIN_PREFIX/prewarm" ]
+  api down
+  event timeout QuobyteError
+  [[ $(event timeout PrewarmTimeout) == *"after 30s"* ]]
+  api quobyte-api
+  ready timeout
+}
+
 @test "a pod starts anyway if its volumes cannot be moved, the next one tries again" {
   export FLASHPIN_PREFIX=unsatisfiable.flashpin.test
   kubectl -n "$E2E_NAMESPACE" wait pod/fill --for=jsonpath='{.status.phase}'=Succeeded --timeout=2m ||

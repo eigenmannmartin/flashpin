@@ -109,6 +109,29 @@ spec:
       storage: 1Gi
 ---
 apiVersion: v1
+kind: Service
+metadata:
+  name: flashpin-e2e-timeout-api
+  namespace: quobyte
+spec:
+  selector:
+    app: quobyte-api
+  ports:
+    - port: 7860
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: timeout
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: flaky
