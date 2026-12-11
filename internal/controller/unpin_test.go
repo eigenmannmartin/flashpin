@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 	"github.com/eigenmannmartin/flashpin/internal/quobyte"
 )
 
@@ -192,6 +194,10 @@ func TestUnpinSweep(t *testing.T) {
 				Prefix:    prefix, Driver: driver, LabelName: "tier", LabelValue: "flash", After: time.Hour,
 			}
 			r.noteEnded(tt.ended)
+			metrics.PinnedVolumes.Reset()
+			metrics.UnusedSince.Reset()
+			unpinned := testutil.ToFloat64(metrics.UnpinnedVolumes)
+			checks := series(metrics.UnpinChecks)
 
 			err := r.Sweep(context.Background(), now)
 
@@ -203,6 +209,36 @@ func TestUnpinSweep(t *testing.T) {
 			}
 			if err != nil && !reflect.DeepEqual(r.ended, tt.ended) {
 				t.Errorf("ended = %v after a failed check, want %v", r.ended, tt.ended)
+			}
+
+			if c := series(metrics.UnpinChecks); c[metrics.Result(err)] != checks[metrics.Result(err)]+1 {
+				t.Errorf("checks %v, was %v", c, checks)
+			}
+			wantPinned, wantUnused, wantUnpinned := map[string]float64{}, map[string]float64{}, 0.0
+			for v, l := range labels {
+				if l[OwnerLabel] == prefix && tt.want[v] == nil {
+					wantUnpinned++
+				}
+			}
+			if err == nil {
+				for v, l := range tt.want {
+					if l[OwnerLabel] != prefix {
+						continue
+					}
+					wantPinned[v] = 1
+					if since, ok := parseUnix(l[UnusedSinceLabel]); ok {
+						wantUnused[v] = float64(since.Unix())
+					}
+				}
+			}
+			if p := series(metrics.PinnedVolumes); !maps.Equal(p, wantPinned) {
+				t.Errorf("pinned volumes %v, want %v", p, wantPinned)
+			}
+			if u := series(metrics.UnusedSince); !maps.Equal(u, wantUnused) {
+				t.Errorf("unused since %v, want %v", u, wantUnused)
+			}
+			if n := testutil.ToFloat64(metrics.UnpinnedVolumes) - unpinned; n != wantUnpinned {
+				t.Errorf("%v volumes unpinned, want %v", n, wantUnpinned)
 			}
 		})
 	}

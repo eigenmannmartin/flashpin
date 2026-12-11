@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 	"github.com/eigenmannmartin/flashpin/internal/quobyte"
 )
 
@@ -124,6 +125,7 @@ func (r *Unpin) Sweep(ctx context.Context, now time.Time) error {
 	if err != nil {
 		r.noteEnded(endedHandles)
 	}
+	metrics.UnpinChecks.WithLabelValues(metrics.Result(err)).Inc()
 	return err
 }
 
@@ -154,12 +156,14 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 	mark := quobyte.Labels{}
 	unmark := map[string][]string{}
 	var expired, restore []string
+	pinned := map[string]time.Time{} // volume -> unused since, zero if in use
 	for v, l := range labels {
 		if l[OwnerLabel] != r.Prefix {
 			continue
 		}
 		since, marked := parseUnix(l[UnusedSinceLabel])
 		if inUse[v] || pending[v] != "" {
+			pinned[v] = time.Time{}
 			if marked {
 				unmark[v] = []string{UnusedSinceLabel}
 			}
@@ -179,6 +183,7 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 		case ended[v].After(since):
 			since = ended[v]
 		}
+		pinned[v] = since
 		if now.Sub(since) >= r.After {
 			expired = append(expired, v)
 		} else if l[UnusedSinceLabel] != formatUnix(since) {
@@ -210,6 +215,7 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 		if err != nil {
 			return err
 		}
+		metrics.PlacementTasks.WithLabelValues("restored").Inc()
 		logf.FromContext(ctx).Info("restored flash label", "volumes", restore, "task", id)
 	}
 	if err := r.Quobyte.DeleteLabels(ctx, unmark); err != nil {
@@ -218,6 +224,16 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 	for v, names := range unmark {
 		if len(names) > 1 {
 			logf.FromContext(ctx).Info("removed flash label", "volume", v)
+			metrics.UnpinnedVolumes.Inc()
+			delete(pinned, v)
+		}
+	}
+	metrics.PinnedVolumes.Reset()
+	metrics.UnusedSince.Reset()
+	for v, since := range pinned {
+		metrics.PinnedVolumes.WithLabelValues(v).Set(1)
+		if !since.IsZero() {
+			metrics.UnusedSince.WithLabelValues(v).Set(float64(since.Unix()))
 		}
 	}
 	return nil

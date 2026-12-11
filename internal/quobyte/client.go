@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 )
 
 type TaskState string
@@ -318,7 +320,11 @@ func (c *client) Task(ctx context.Context, taskID string) (TaskState, string, er
 	return TaskFinished, "", nil
 }
 
-func (c *client) call(ctx context.Context, method string, params, result any) error {
+func (c *client) call(ctx context.Context, method string, params, result any) (err error) {
+	defer func(start time.Time) {
+		metrics.QuobyteRequestDuration.WithLabelValues(method).Observe(time.Since(start).Seconds())
+		metrics.QuobyteRequests.WithLabelValues(method, metrics.Result(err)).Inc()
+	}(time.Now())
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return err

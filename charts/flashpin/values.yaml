@@ -90,6 +90,30 @@ resources:
 
 metrics:
   port: 8080
+  # Scraped by the Prometheus Operator, which must be installed in the cluster.
+  serviceMonitor:
+    enabled: false
+    # Prometheus' default if empty.
+    interval: ""
+    # e.g. release: kube-prometheus-stack, to match the serviceMonitorSelector.
+    labels: {}
+  # Scraped by the VictoriaMetrics operator, which must be installed in the cluster.
+  vmServiceScrape:
+    enabled: false
+    # VMAgent's default if empty.
+    interval: ""
+    # To match the VMAgent's serviceScrapeSelector, if it has one.
+    labels: {}
+  # ConfigMap the Grafana sidecar loads the dashboard from, as in kube-prometheus-stack
+  # and victoria-metrics-k8s-stack.
+  dashboard:
+    enabled: false
+    # Release namespace if empty.
+    namespace: ""
+    labels:
+      grafana_dashboard: "1"
+    # e.g. grafana_folder: Storage
+    annotations: {}
 
 probes:
   port: 8081

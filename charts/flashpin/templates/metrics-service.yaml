@@ -1,0 +1,17 @@
+{{- if or .Values.metrics.serviceMonitor.enabled .Values.metrics.vmServiceScrape.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "flashpin.fullname" . }}-metrics
+  labels:
+    {{- include "flashpin.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  selector:
+    {{- include "flashpin.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

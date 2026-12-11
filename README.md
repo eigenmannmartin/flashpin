@@ -120,5 +120,8 @@ make lint       # helm lint and kube-score, per chart environment
 make e2e        # deploy and run the end-to-end tests against the current cluster
 ```
 
+The devcontainer's cluster runs Quobyte (web console on port 8080) and VictoriaMetrics with
+Grafana on port 3000, where the flashpin dashboard shows the deployed operator.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) with a scope
 from [`.commitlintrc.yaml`](.commitlintrc.yaml).

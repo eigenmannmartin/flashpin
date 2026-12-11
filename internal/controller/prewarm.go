@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -16,6 +17,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 	"github.com/eigenmannmartin/flashpin/internal/quobyte"
 	"github.com/eigenmannmartin/flashpin/internal/webhook"
 )
@@ -56,11 +58,16 @@ func (r *Prewarm) SetupWithManager(mgr ctrl.Manager) error {
 func (r *Prewarm) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	pod := &corev1.Pod{}
 	if err := r.Get(ctx, req.NamespacedName, pod); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.GatedPods.DeleteLabelValues(req.Namespace, req.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !r.hasGate(pod) {
+		metrics.GatedPods.DeleteLabelValues(pod.Namespace, pod.Name)
 		return ctrl.Result{}, nil
 	}
+	metrics.GatedPods.WithLabelValues(pod.Namespace, pod.Name).Set(float64(pod.CreationTimestamp.Unix()))
 	deadline := pod.CreationTimestamp.Add(r.MaxWait)
 	if time.Now().After(deadline) {
 		return r.release(ctx, pod, corev1.EventTypeWarning, "PrewarmTimeout",
@@ -99,6 +106,7 @@ func (r *Prewarm) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result,
 	if err != nil {
 		return r.quobyteError(ctx, pod, fmt.Errorf("checking volume sizes: %w", err))
 	}
+	metrics.VolumesOverLimit.Add(float64(len(skipped)))
 	if len(volumes) == 0 {
 		return r.release(ctx, pod, corev1.EventTypeWarning, "OverLimit", strings.Join(skipped, "; ")+", starting without moving them")
 	}
@@ -193,11 +201,13 @@ func (r *Prewarm) prewarm(ctx context.Context, pod *corev1.Pod, volumes []string
 			tasks = append(tasks, id)
 		}
 	}
+	shared := len(tasks)
 	if len(unmoved) > 0 {
 		id, err := r.Quobyte.EnforcePlacement(ctx, unmoved)
 		if err != nil {
 			return r.quobyteError(ctx, pod, fmt.Errorf("starting placement task: %w", err))
 		}
+		metrics.PlacementTasks.WithLabelValues("started").Inc()
 		tasks = append(tasks, id)
 	}
 	orig := pod.DeepCopy()
@@ -205,6 +215,7 @@ func (r *Prewarm) prewarm(ctx context.Context, pod *corev1.Pod, volumes []string
 	if err := r.Patch(ctx, pod, client.MergeFrom(orig)); err != nil {
 		return ctrl.Result{}, err
 	}
+	metrics.PlacementTasks.WithLabelValues("shared").Add(float64(shared))
 	r.Recorder.Eventf(pod, corev1.EventTypeNormal, "Prewarming", "moving %d volume(s) to flash, task %s", len(volumes), strings.Join(tasks, ", "))
 	return ctrl.Result{RequeueAfter: r.Poll}, nil
 }
@@ -272,6 +283,8 @@ func (r *Prewarm) release(ctx context.Context, pod *corev1.Pod, eventType, reaso
 		return ctrl.Result{}, err
 	}
 	r.Recorder.Event(pod, eventType, reason, message)
+	metrics.GatedPods.DeleteLabelValues(pod.Namespace, pod.Name)
+	metrics.PrewarmDuration.WithLabelValues(reason).Observe(time.Since(pod.CreationTimestamp.Time).Seconds())
 	return ctrl.Result{}, nil
 }
 

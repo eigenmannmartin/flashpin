@@ -12,6 +12,8 @@ sudo rm -rf /var/lib/docker/quobyte
 kind create cluster --config kind.yaml
 helm upgrade --install cilium oci://quay.io/cilium/charts/cilium --version 1.20.5 \
   --namespace kube-system --set ipam.mode=kubernetes --set operator.replicas=1 --wait
+helm upgrade --install monitoring oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-k8s-stack \
+  --version 0.100.2 --namespace monitoring --create-namespace --values monitoring/values.yaml --wait
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
   --namespace cert-manager --create-namespace --set crds.enabled=true --wait
 helm upgrade --install quobyte oci://quay.io/quobyte/charts/quobyte-cluster --version 1.0.3 \

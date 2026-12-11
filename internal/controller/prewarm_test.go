@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -18,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/eigenmannmartin/flashpin/internal/metrics"
 	"github.com/eigenmannmartin/flashpin/internal/quobyte"
 )
 
@@ -185,12 +189,38 @@ func (p pod) build() *corev1.Pod {
 	return out
 }
 
+// series maps the label values of each series to its value, or its count for histograms.
+func series(c prometheus.Collector) map[string]float64 {
+	ch := make(chan prometheus.Metric, 100)
+	c.Collect(ch)
+	close(ch)
+	out := map[string]float64{}
+	for m := range ch {
+		d := &dto.Metric{}
+		_ = m.Write(d)
+		var values []string
+		for _, l := range d.Label {
+			values = append(values, l.GetValue())
+		}
+		switch {
+		case d.Gauge != nil:
+			out[strings.Join(values, "/")] = d.Gauge.GetValue()
+		case d.Counter != nil:
+			out[strings.Join(values, "/")] = d.Counter.GetValue()
+		case d.Histogram != nil:
+			out[strings.Join(values, "/")] = float64(d.Histogram.GetSampleCount())
+		}
+	}
+	return out
+}
+
 // result is the state after one reconcile.
 type result struct {
 	gated   bool
 	task    string
 	labels  quobyte.Labels
 	started [][]string
+	shared  int
 	requeue bool
 	events  []string
 	err     bool
@@ -230,7 +260,7 @@ func TestPrewarm(t *testing.T) {
 			name:    "shares the task already moving a volume",
 			pod:     pod{claims: "dataset,models", mounted: []string{"dataset", "models"}},
 			pending: map[string]string{"vol-dataset": "5", "vol-other": "6"},
-			want: result{gated: true, task: "5,7", requeue: true, events: []string{"Prewarming"},
+			want: result{gated: true, task: "5,7", shared: 1, requeue: true, events: []string{"Prewarming"},
 				labels:  quobyte.Labels{"vol-dataset": pinned, "vol-models": pinned},
 				started: [][]string{{"vol-models"}},
 			},
@@ -239,7 +269,7 @@ func TestPrewarm(t *testing.T) {
 			name:    "all volumes already moving",
 			pod:     pod{claims: "dataset", mounted: []string{"dataset"}},
 			pending: map[string]string{"vol-dataset": "5"},
-			want: result{gated: true, task: "5", requeue: true, events: []string{"Prewarming"},
+			want: result{gated: true, task: "5", shared: 1, requeue: true, events: []string{"Prewarming"},
 				labels: quobyte.Labels{"vol-dataset": pinned},
 			},
 		},
@@ -428,6 +458,11 @@ func TestPrewarm(t *testing.T) {
 				r.FlashTag, r.FlashReserve = "ssd", gi
 			}
 
+			metrics.GatedPods.Reset()
+			metrics.PrewarmDuration.Reset()
+			started := testutil.ToFloat64(metrics.PlacementTasks.WithLabelValues("started"))
+			shared := testutil.ToFloat64(metrics.PlacementTasks.WithLabelValues("shared"))
+
 			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "train"}})
 
 			after := &corev1.Pod{}
@@ -443,6 +478,7 @@ func TestPrewarm(t *testing.T) {
 				task:    after.Annotations[prefix+"/task"],
 				labels:  q.labels,
 				started: q.started,
+				shared:  int(testutil.ToFloat64(metrics.PlacementTasks.WithLabelValues("shared")) - shared),
 				requeue: res.RequeueAfter > 0,
 				events:  reasons,
 				err:     err != nil,
@@ -450,7 +486,7 @@ func TestPrewarm(t *testing.T) {
 			if tt.want.labels == nil {
 				tt.want.labels = quobyte.Labels{}
 			}
-			if got.gated != tt.want.gated || got.task != tt.want.task || got.requeue != tt.want.requeue || got.err != tt.want.err ||
+			if got.gated != tt.want.gated || got.task != tt.want.task || got.shared != tt.want.shared || got.requeue != tt.want.requeue || got.err != tt.want.err ||
 				!reflect.DeepEqual(got.labels, tt.want.labels) || !slices.EqualFunc(got.started, tt.want.started, slices.Equal) ||
 				!slices.Equal(got.events, tt.want.events) {
 				t.Errorf("got %+v, want %+v", got, tt.want)
@@ -460,14 +496,35 @@ func TestPrewarm(t *testing.T) {
 			}) {
 				t.Error("removed a gate that isn't ours")
 			}
+
+			wantGated, wantDone := map[string]float64{}, map[string]float64{}
+			switch {
+			case got.gated:
+				wantGated["default/train"] = float64(after.CreationTimestamp.Unix())
+			case !tt.pod.noGate:
+				wantDone[got.events[len(got.events)-1]] = 1
+			}
+			if g := series(metrics.GatedPods); !maps.Equal(g, wantGated) {
+				t.Errorf("gated pods %v, want %v", g, wantGated)
+			}
+			if d := series(metrics.PrewarmDuration); !maps.Equal(d, wantDone) {
+				t.Errorf("prewarm durations %v, want %v", d, wantDone)
+			}
+			if n := testutil.ToFloat64(metrics.PlacementTasks.WithLabelValues("started")) - started; int(n) != len(tt.want.started) {
+				t.Errorf("%v tasks started, want %d", n, len(tt.want.started))
+			}
 		})
 	}
 }
 
 func TestPrewarmPodGone(t *testing.T) {
+	metrics.GatedPods.WithLabelValues("default", "gone").Set(1)
 	r := &Prewarm{Client: fake.NewClientBuilder().Build(), Prefix: prefix}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "gone"}})
 	if err != nil || res.RequeueAfter != 0 {
 		t.Errorf("got %+v, %v", res, err)
+	}
+	if g := series(metrics.GatedPods); g["default/gone"] != 0 {
+		t.Errorf("gated pods %v after the pod is gone", g)
 	}
 }

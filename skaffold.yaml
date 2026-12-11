@@ -25,6 +25,9 @@ deploy:
           image.tag: "{{.IMAGE_TAG_flashpin_operator}}"
         setValues:
           image.pullPolicy: IfNotPresent
+          # Scraped by the VictoriaMetrics stack from .devcontainer/setup.sh.
+          metrics.vmServiceScrape.enabled: true
+          metrics.dashboard.enabled: true
         valuesFiles: [&ci charts/flashpin/environments/ci.yaml]
 profiles:
   # Only labelled namespaces are managed, so the tests can check one that isn't.
