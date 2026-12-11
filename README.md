@@ -53,6 +53,28 @@ is removed and normal tiering applies again.
 
 The prefix of the annotation and gate and the label are configurable.
 
+## Labels
+
+| Where | Name | Managed by | Meaning |
+|---|---|---|---|
+| Pod | annotation `<prefix>/claims` | user | PVCs to move to flash |
+| Pod | scheduling gate `<prefix>/prewarm` | operator | holds the pod until its volumes are on flash |
+| Pod | annotation `<prefix>/task` | operator | Quobyte tasks the pod waits for |
+| Quobyte volume | label `tier=flash` (`flashLabel`) | operator | pins the volume to flash through your policy rule |
+| Quobyte volume | label `flashpin=<prefix>` | operator | marks volumes this operator pinned |
+| Quobyte volume | label `flashpin-unused-since=<unix time>` | operator | since when no pod has used the volume |
+
+Quobyte needs a policy rule that places labelled volumes on flash, e.g.:
+
+```
+policy_rule {
+  name: "flashpin"
+  enabled: true
+  scope { volume { label_pattern { name_regex: "^tier$" value_regex: "^flash$" } } }
+  policies { file_tag_based_placement { required_tag: "ssd" soften_tag_requirements: false } }
+}
+```
+
 ## Install
 
 flashpin talks to the Quobyte API as its own user. It reads volume labels and tasks, sets
