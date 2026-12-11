@@ -1,3 +1,9 @@
+## [1.2.0](https://github.com/eigenmannmartin/flashpin/compare/v1.1.2...v1.2.0) (2026-12-11)
+
+### Features
+
+* **operator:** limit pinning by volume size and free flash space ([939cc79](https://github.com/eigenmannmartin/flashpin/commit/939cc79878f73ac3c441f0e56f1c0a82ae12657e0ccf9128f3ecdb27c3fecbd4))
+
 ## [1.1.2](https://github.com/eigenmannmartin/flashpin/compare/v1.1.1...v1.1.2) (2026-12-11)
 
 ### Bug Fixes
