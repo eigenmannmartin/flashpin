@@ -83,6 +83,12 @@ spec:
             - name: webhook
               containerPort: {{ .Values.webhook.port }}
               protocol: TCP
+{{- if .Values.shutdownDelaySeconds }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.shutdownDelaySeconds }}
+{{- end }}
           livenessProbe:
             httpGet:
               path: /healthz

@@ -11,6 +11,8 @@ imagePullSecrets: []
 
 # All replicas serve the webhook; the one holding the leader lease prewarms and unpins.
 replicas: 1
+# A stopping replica keeps serving the webhook this long, until the API server stops sending it requests.
+shutdownDelaySeconds: 5
 
 logLevel: info
 
