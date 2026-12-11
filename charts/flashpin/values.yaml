@@ -9,6 +9,9 @@ image:
 
 imagePullSecrets: []
 
+# All replicas serve the webhook; the one holding the leader lease prewarms and unpins.
+replicas: 1
+
 logLevel: info
 
 # Pods opt in with the annotation <prefix>/claims (comma-separated PVC names); the webhook

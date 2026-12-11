@@ -15,6 +15,7 @@
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }
     },
+    "replicas": { "type": "integer", "minimum": 1 },
     "imagePullSecrets": {
       "type": "array",
       "items": {
