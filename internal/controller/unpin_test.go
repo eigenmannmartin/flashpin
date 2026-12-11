@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -43,8 +44,9 @@ func TestUnpinSweep(t *testing.T) {
 		ended   map[string]time.Time // CSI handle -> when its pod ended
 		failAt  string
 
-		want    quobyte.Labels
-		wantErr bool
+		want        quobyte.Labels
+		wantStarted [][]string
+		wantErr     bool
 	}{
 		{
 			name: "in use",
@@ -113,6 +115,34 @@ func TestUnpinSweep(t *testing.T) {
 			want:   quobyte.Labels{"vol-dataset": unusedSince(recent)},
 		},
 		{
+			name:        "in use but lost its flash label",
+			labels:      quobyte.Labels{"vol-dataset": {OwnerLabel: prefix}},
+			pods:        map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			want:        quobyte.Labels{"vol-dataset": pinned},
+			wantStarted: [][]string{{"vol-dataset"}},
+		},
+		{
+			name:        "in use with another flash label value",
+			labels:      quobyte.Labels{"vol-dataset": {OwnerLabel: prefix, "tier": "ssd"}},
+			pods:        map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			want:        quobyte.Labels{"vol-dataset": pinned},
+			wantStarted: [][]string{{"vol-dataset"}},
+		},
+		{
+			name:    "lost its flash label while being moved",
+			labels:  quobyte.Labels{"vol-dataset": {OwnerLabel: prefix}},
+			pending: map[string]string{"vol-dataset": "5"},
+			want:    quobyte.Labels{"vol-dataset": pinned},
+		},
+		{
+			name:    "placement can't be started after restoring the label",
+			labels:  quobyte.Labels{"vol-dataset": {OwnerLabel: prefix}},
+			pods:    map[string]corev1.PodPhase{"dataset": corev1.PodRunning},
+			failAt:  "start",
+			want:    quobyte.Labels{"vol-dataset": pinned},
+			wantErr: true,
+		},
+		{
 			name:    "labels can't be listed",
 			labels:  quobyte.Labels{"vol-dataset": unusedSince(long)},
 			ended:   map[string]time.Time{"tenant|vol-dataset": recent},
@@ -159,7 +189,7 @@ func TestUnpinSweep(t *testing.T) {
 				Client:    fake.NewClientBuilder().WithObjects(cached...).Build(),
 				APIReader: fake.NewClientBuilder().WithObjects(all...).Build(),
 				Quobyte:   q,
-				Prefix:    prefix, Driver: driver, LabelName: "tier", After: time.Hour,
+				Prefix:    prefix, Driver: driver, LabelName: "tier", LabelValue: "flash", After: time.Hour,
 			}
 			r.noteEnded(tt.ended)
 
@@ -167,6 +197,9 @@ func TestUnpinSweep(t *testing.T) {
 
 			if !reflect.DeepEqual(q.labels, tt.want) || (err != nil) != tt.wantErr {
 				t.Errorf("labels %v, err %v; want %v", q.labels, err, tt.want)
+			}
+			if !slices.EqualFunc(q.started, tt.wantStarted, slices.Equal) {
+				t.Errorf("started %v, want %v", q.started, tt.wantStarted)
 			}
 			if err != nil && !reflect.DeepEqual(r.ended, tt.ended) {
 				t.Errorf("ended = %v after a failed check, want %v", r.ended, tt.ended)

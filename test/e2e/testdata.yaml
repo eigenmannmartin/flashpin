@@ -119,3 +119,27 @@ spec:
   resources:
     requests:
       storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: relabel
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: full
+  namespace: flashpin-e2e
+spec:
+  storageClassName: quobyte
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi

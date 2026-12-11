@@ -1,0 +1,9 @@
+prefix: flash-full.flashpin.test
+webhook:
+  namespaceSelector:
+    matchLabels:
+      flashpin: enabled
+# More than the test cluster's flash devices hold, so no volume fits.
+limits:
+  flashDeviceTag: ssd
+  flashReserve: 1Pi

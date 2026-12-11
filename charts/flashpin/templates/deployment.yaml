@@ -44,6 +44,11 @@ spec:
             - --quobyte-api={{ required "quobyte.api is required" .Values.quobyte.api }}
             - --max-wait={{ .Values.maxWait }}
             - --unpin-after={{ .Values.unpinAfter }}
+            - --max-volume-size={{ .Values.limits.maxVolumeSize }}
+{{- with .Values.limits.flashDeviceTag }}
+            - --flash-device-tag={{ . }}
+            - --flash-reserve={{ $.Values.limits.flashReserve }}
+{{- end }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             - --health-probe-bind-address=:{{ .Values.probes.port }}
             - --webhook-port={{ .Values.webhook.port }}

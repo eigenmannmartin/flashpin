@@ -49,7 +49,13 @@ spec:
 
 The pod stays pending until `dataset` and `models` are on flash, then it starts;
 `scratch` is left as it is. Once no pod has used them for an hour (`unpinAfter`), the label
-is removed and normal tiering applies again.
+is removed and normal tiering applies again. While a pod uses a volume, a lost label is put
+back and the volume moved to flash again.
+
+Volumes holding more than `limits.maxVolumeSize` aren't. With `limits.flashDeviceTag` set
+to the tag of your flash devices, a volume is only moved if `limits.flashReserve` stays
+free on them. Volumes over a limit aren't moved; the pod gets an `OverLimit` event and
+starts without waiting for them.
 
 The prefix of the annotation and gate and the label are configurable.
 
@@ -80,7 +86,8 @@ policy_rule {
 flashpin talks to the Quobyte API as its own user. It reads volume labels and tasks, sets
 and deletes volume labels and creates `ENFORCE_PLACEMENT` tasks (`getLabels`,
 `setLabels`, `deleteLabels`, `getTaskList`, `createTask`, `resolveTenantName`,
-`resolveVolumeName`, `getPolicyRules`). Create the user and, if you prefer, an access key:
+`resolveVolumeName`, `getPolicyRules`, and `getVolumeList` and `getDeviceList` for the
+limits). Create the user and, if you prefer, an access key:
 
 ```bash
 qmgmt user config add flashpin "" SUPER_USER <password>

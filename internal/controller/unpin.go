@@ -26,7 +26,8 @@ const (
 	UnusedSinceLabel = "flashpin-unused-since"
 )
 
-// Unpin removes the labels of volumes no pod has used for After, timed by labels in Quobyte.
+// Unpin removes the labels of volumes no pod has used for After, timed by labels in Quobyte,
+// and puts the flash label back on volumes still in use that lost it.
 type Unpin struct {
 	client.Client
 	// APIReader rechecks pods before labels are removed, as the cache may lag.
@@ -34,10 +35,11 @@ type Unpin struct {
 	Informers cache.Informers
 	Quobyte   quobyte.Client
 
-	Prefix    string
-	Driver    string
-	LabelName string
-	After     time.Duration
+	Prefix     string
+	Driver     string
+	LabelName  string
+	LabelValue string
+	After      time.Duration
 
 	mu    sync.Mutex
 	ended map[string]time.Time // CSI handle -> when its last pod ended
@@ -151,7 +153,7 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 
 	mark := quobyte.Labels{}
 	unmark := map[string][]string{}
-	var expired []string
+	var expired, restore []string
 	for v, l := range labels {
 		if l[OwnerLabel] != r.Prefix {
 			continue
@@ -160,6 +162,12 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 		if inUse[v] || pending[v] != "" {
 			if marked {
 				unmark[v] = []string{UnusedSinceLabel}
+			}
+			if l[r.LabelName] != r.LabelValue {
+				mark[v] = map[string]string{r.LabelName: r.LabelValue}
+				if pending[v] == "" {
+					restore = append(restore, v)
+				}
 			}
 			continue
 		}
@@ -195,6 +203,14 @@ func (r *Unpin) sweep(ctx context.Context, now time.Time, endedHandles map[strin
 	}
 	if err := r.Quobyte.SetLabels(ctx, mark); err != nil {
 		return err
+	}
+	if len(restore) > 0 {
+		slices.Sort(restore)
+		id, err := r.Quobyte.EnforcePlacement(ctx, restore)
+		if err != nil {
+			return err
+		}
+		logf.FromContext(ctx).Info("restored flash label", "volumes", restore, "task", id)
 	}
 	if err := r.Quobyte.DeleteLabels(ctx, unmark); err != nil {
 		return err

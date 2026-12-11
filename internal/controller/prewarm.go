@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -30,6 +31,11 @@ type Prewarm struct {
 	LabelValue string
 	MaxWait    time.Duration
 	Poll       time.Duration
+	// MaxVolumeSize limits the data in one volume, 0 for no limit.
+	MaxVolumeSize int64
+	// FlashTag names the flash devices; if set, volumes are only moved if FlashReserve stays free on them.
+	FlashTag     string
+	FlashReserve int64
 }
 
 func (r *Prewarm) gate() string             { return r.Prefix + "/prewarm" }
@@ -89,7 +95,59 @@ func (r *Prewarm) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result,
 	if len(volumes) == 0 {
 		return r.release(ctx, pod, corev1.EventTypeNormal, "Prewarmed", "no Quobyte volumes to move")
 	}
+	volumes, skipped, err := r.withinLimits(ctx, volumes)
+	if err != nil {
+		return r.quobyteError(ctx, pod, fmt.Errorf("checking volume sizes: %w", err))
+	}
+	if len(volumes) == 0 {
+		return r.release(ctx, pod, corev1.EventTypeWarning, "OverLimit", strings.Join(skipped, "; ")+", starting without moving them")
+	}
+	if len(skipped) > 0 {
+		r.Recorder.Event(pod, corev1.EventTypeWarning, "OverLimit", strings.Join(skipped, "; ")+", not moving them")
+	}
 	return r.prewarm(ctx, pod, volumes)
+}
+
+// withinLimits drops volumes over MaxVolumeSize and those that don't fit on flash.
+func (r *Prewarm) withinLimits(ctx context.Context, volumes []string) (kept, skipped []string, err error) {
+	if r.MaxVolumeSize <= 0 && r.FlashTag == "" {
+		return volumes, nil, nil
+	}
+	var pinned quobyte.Labels
+	if r.FlashTag != "" {
+		if pinned, err = r.Quobyte.VolumeLabels(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	sizes, err := r.Quobyte.VolumeSizes(ctx, volumes)
+	if err != nil {
+		return nil, nil, err
+	}
+	var free int64
+	if r.FlashTag != "" {
+		if free, err = r.Quobyte.FreeSpace(ctx, r.FlashTag); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, v := range volumes {
+		size := sizes[v]
+		switch {
+		case r.MaxVolumeSize > 0 && size.Data > r.MaxVolumeSize:
+			skipped = append(skipped, fmt.Sprintf("volume %s holds %s, more than %s", v, quantity(size.Data), quantity(r.MaxVolumeSize)))
+		case r.FlashTag == "" || pinned[v][OwnerLabel] == r.Prefix:
+			kept = append(kept, v)
+		case free-size.Disk < r.FlashReserve:
+			skipped = append(skipped, fmt.Sprintf("volume %s needs %s on flash, %s free", v, quantity(size.Disk), quantity(free)))
+		default:
+			free -= size.Disk
+			kept = append(kept, v)
+		}
+	}
+	return kept, skipped, nil
+}
+
+func quantity(n int64) string {
+	return resource.NewQuantity(n, resource.BinarySI).String()
 }
 
 // quobyteHandles returns the CSI handles of the pod's Quobyte claims, or its first unbound claim.

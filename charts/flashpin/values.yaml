@@ -43,6 +43,14 @@ quobyte:
 maxWait: 30m
 # The label is removed once no pod has used the volume for this long.
 unpinAfter: 1h
+# Volumes over a limit aren't moved; their pods start without waiting for them.
+limits:
+  # Moving larger volumes takes too long; 0 for no limit.
+  maxVolumeSize: 10Ti
+  # Tag of the flash devices, e.g. ssd. If set, volumes are only moved if flashReserve
+  # stays free on the online flash devices.
+  flashDeviceTag: ""
+  flashReserve: 0
 
 serviceAccount:
   create: true

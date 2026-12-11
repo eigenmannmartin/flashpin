@@ -304,3 +304,40 @@ func TestPendingPlacements(t *testing.T) {
 		t.Errorf("getTaskList params = %v", got["getTaskList"])
 	}
 }
+
+func TestVolumeSizes(t *testing.T) {
+	c, got := server(t, map[string]any{"getVolumeList": map[string]any{"volume": []map[string]any{
+		{"volume_uuid": "vol-a", "used_logical_space_bytes": 2199023255552, "used_disk_space_bytes": 6597069766656},
+		{"volume_uuid": "vol-b", "used_logical_space_bytes": 0, "used_disk_space_bytes": 0},
+	}}})
+
+	sizes, err := c.VolumeSizes(context.Background(), []string{"vol-a", "vol-b"})
+	if want := map[string]VolumeSize{"vol-a": {Data: 2 << 40, Disk: 6 << 40}, "vol-b": {}}; err != nil || !reflect.DeepEqual(sizes, want) {
+		t.Errorf("VolumeSizes = %v, %v", sizes, err)
+	}
+	if want := roundTrip(map[string]any{"volume_uuid": []string{"vol-a", "vol-b"}}); !reflect.DeepEqual(got["getVolumeList"], want) {
+		t.Errorf("getVolumeList params = %v", got["getVolumeList"])
+	}
+	if sizes, err := c.VolumeSizes(context.Background(), nil); err != nil || len(sizes) != 0 {
+		t.Errorf("VolumeSizes(nil) = %v, %v", sizes, err)
+	}
+}
+
+func TestFreeSpace(t *testing.T) {
+	device := func(status, tag, content string, total, used int64) map[string]any {
+		return map[string]any{"device_status": status, "device_tags": []string{tag}, "total_disk_space_bytes": total,
+			"used_disk_space_bytes": used, "content": []map[string]any{{"content_type": content}}}
+	}
+	c, _ := server(t, map[string]any{"getDeviceList": map[string]any{"device_list": map[string]any{"devices": []map[string]any{
+		device("ONLINE", "ssd", "DATA", 100, 30),
+		device("ONLINE", "ssd", "DATA", 50, 10),
+		device("ONLINE", "ssd", "DATA", 50, 60),
+		device("OFFLINE", "ssd", "DATA", 100, 0),
+		device("ONLINE", "ssd", "METADATA", 100, 0),
+		device("ONLINE", "hdd", "DATA", 100, 0),
+	}}}})
+
+	if free, err := c.FreeSpace(context.Background(), "ssd"); err != nil || free != 110 {
+		t.Errorf("FreeSpace = %d, %v; want 110", free, err)
+	}
+}
