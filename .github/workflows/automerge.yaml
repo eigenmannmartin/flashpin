@@ -1,0 +1,36 @@
+name: automerge
+
+# Merges Dependabot pull requests once ci passed on their latest commit.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Merge
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --author app/dependabot --json number --jq '.[0].number')
+          [ -n "$pr" ] || { echo "no open Dependabot pull request for $BRANCH"; exit 0; }
+          # Fails if the branch moved since ci ran.
+          gh pr merge "$pr" --squash --delete-branch --match-head-commit "$SHA"
+
+      # Merges with the workflow token don't trigger push workflows.
+      - name: Release
+        run: gh workflow run release.yaml --ref main
