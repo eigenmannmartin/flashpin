@@ -164,11 +164,13 @@ unready() {
 
 @test "a volume in use gets its flash label back" {
   prewarmed relabel relabel
-  local i=0
-  qmgmt label delete VOLUME "$(volume relabel)" "${FLASHPIN_LABEL%%=*}"
-  run ! labelled relabel
+  local i=0 vol
+  vol=$(volume relabel)
+  qmgmt label delete VOLUME "$vol" "${FLASHPIN_LABEL%%=*}"
 
-  until labelled relabel; do
+  # The check runs every few seconds, so the label may be back before we look.
+  until labelled relabel && kubectl -n "$FLASHPIN_NAMESPACE" logs -l app.kubernetes.io/instance=flashpin --tail=-1 |
+    grep "restored flash label" | grep -q "$vol"; do
     ((++i < 60)) || return 1
     sleep 1
   done
