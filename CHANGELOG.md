@@ -1,3 +1,11 @@
+## [1.3.1](https://github.com/eigenmannmartin/flashpin/compare/v1.3.0...v1.3.1) (2026-12-13)
+
+### Bug Fixes
+
+* **deps:** bump github.com/prometheus/client_golang ([#22](https://github.com/eigenmannmartin/flashpin/issues/22)) ([0b2e9c2](https://github.com/eigenmannmartin/flashpin/commit/0b2e9c2ee2a98ba02369bc081e7a7339ca20a7bad58bdaa4c059bdfeb91d8019))
+* **deps:** bump gomodules.xyz/jsonpatch/v2 from 2.4.0 to 2.5.0 ([#23](https://github.com/eigenmannmartin/flashpin/issues/23)) ([09d688c](https://github.com/eigenmannmartin/flashpin/commit/09d688c4d751a17db784efc752eed15e929066ea6bafbeadeb2626823522c94d))
+* **deps:** bump the kubernetes group across 1 directory with 3 updates ([#21](https://github.com/eigenmannmartin/flashpin/issues/21)) ([24cb877](https://github.com/eigenmannmartin/flashpin/commit/24cb877963eef8e498751db71f993ad82b6c441aca0655994b3093779a7a75d5))
+
 ## [1.3.0](https://github.com/eigenmannmartin/flashpin/compare/v1.2.0...v1.3.0) (2026-12-11)
 
 ### Features
