@@ -29,8 +29,19 @@ jobs:
           pr=$(gh pr list --head "$BRANCH" --author app/dependabot --json number --jq '.[0].number')
           [ -n "$pr" ] || { echo "no open Dependabot pull request for $BRANCH"; exit 0; }
           # Fails if the branch moved since ci ran.
-          gh pr merge "$pr" --squash --delete-branch --match-head-commit "$SHA"
+          if ! out=$(gh pr merge "$pr" --squash --delete-branch --match-head-commit "$SHA" 2>&1); then
+            echo "$out"
+            # Another update changed the same files; Dependabot rebases and ci runs again.
+            if grep -qiE "conflict|cannot be cleanly created" <<<"$out"; then
+              echo "::notice::#$pr conflicts with main, waiting for Dependabot to rebase it"
+              echo "MERGED=false" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            exit 1
+          fi
+          echo "MERGED=true" >> "$GITHUB_ENV"
 
       # Merges with the workflow token don't trigger push workflows.
       - name: Release
+        if: env.MERGED == 'true'
         run: gh workflow run release.yaml --ref main
