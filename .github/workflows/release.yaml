@@ -3,6 +3,8 @@ name: release
 on:
   push:
     branches: [main]
+  # Started by automerge, as its merges don't trigger push.
+  workflow_dispatch:
 
 concurrency:
   group: release
