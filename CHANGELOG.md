@@ -1,3 +1,9 @@
+## [1.3.2](https://github.com/eigenmannmartin/flashpin/compare/v1.3.1...v1.3.2) (2026-12-17)
+
+### Bug Fixes
+
+* **deps:** bump golang.org/x/sync from 0.24.0 to 0.25.0 ([#25](https://github.com/eigenmannmartin/flashpin/issues/25)) ([5cc3bae](https://github.com/eigenmannmartin/flashpin/commit/5cc3bae3bb36175996db7e9ededc23ba08e0f8d861c766fc5e1636e3615b27a8))
+
 ## [1.3.1](https://github.com/eigenmannmartin/flashpin/compare/v1.3.0...v1.3.1) (2026-12-13)
 
 ### Bug Fixes
