@@ -32,7 +32,7 @@ import (
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
 
 func main() {
-	var metricsAddr, probeAddr, flashLabel, prefix, quobyteAPI string
+	var metricsAddr, probeAddr, flashLabel, prefix, claimsAnnotation, quobyteAPI string
 	var maxWait, unpinAfter time.Duration
 	var maxVolumeSize, flashReserve int64 = 10 << 40, 0
 	var flashTag string
@@ -41,6 +41,7 @@ func main() {
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address (0 disables).")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Health probe address.")
 	flag.StringVar(&prefix, "prefix", "eigenmannmartin.github.io", "Prefix of the pod annotation (<prefix>/claims) and the scheduling gate it adds (<prefix>/prewarm).")
+	flag.StringVar(&claimsAnnotation, "claims-annotation", "", "Pod annotation listing the claims to prewarm; defaults to <prefix>/claims.")
 	flag.StringVar(&flashLabel, "flash-label", "tier=flash", "Quobyte volume label (name=value) that a policy rule maps to flash placement.")
 	flag.StringVar(&wh.QuobyteDriver, "quobyte-driver", "csi.quobyte.com", "CSI driver of Quobyte volumes; only claims on it are gated.")
 	flag.StringVar(&quobyteAPI, "quobyte-api", "", "Quobyte API URL, e.g. http://quobyte-api.quobyte:7860. Credentials are read from QUOBYTE_ACCESS_KEY_ID and QUOBYTE_ACCESS_KEY_SECRET, or QUOBYTE_USER and QUOBYTE_PASSWORD.")
@@ -62,6 +63,13 @@ func main() {
 		log.Info("invalid --prefix", "prefix", prefix, "errors", errs)
 		os.Exit(1)
 	}
+	if claimsAnnotation == "" {
+		claimsAnnotation = prefix + "/claims"
+	}
+	if errs := validation.IsQualifiedName(claimsAnnotation); len(errs) > 0 || claimsAnnotation == prefix+"/task" {
+		log.Info("invalid --claims-annotation", "claimsAnnotation", claimsAnnotation, "errors", errs)
+		os.Exit(1)
+	}
 	labelName, labelValue, ok := strings.Cut(flashLabel, "=")
 	if !ok || labelName == "" || labelValue == "" {
 		log.Info("invalid --flash-label, want name=value", "flashLabel", flashLabel)
@@ -81,6 +89,7 @@ func main() {
 		os.Exit(1)
 	}
 	wh.Prefix = prefix
+	wh.ClaimsAnnotation = claimsAnnotation
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
@@ -123,6 +132,8 @@ func main() {
 		MaxWait:    maxWait,
 		Poll:       5 * time.Second,
 
+		ClaimsAnnotation: claimsAnnotation,
+
 		MaxVolumeSize: maxVolumeSize,
 		FlashTag:      flashTag,
 		FlashReserve:  flashReserve,
@@ -147,7 +158,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	log.Info("starting manager", "gate", prefix+"/prewarm", "annotation", prefix+"/claims",
+	log.Info("starting manager", "gate", prefix+"/prewarm", "annotation", claimsAnnotation,
 		"flashLabelName", labelName, "flashLabelValue", labelValue, "quobyteAPI", quobyteAPI)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		log.Error(err, "manager exited")

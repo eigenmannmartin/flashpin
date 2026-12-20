@@ -57,13 +57,14 @@ to the tag of your flash devices, a volume is only moved if `limits.flashReserve
 free on them. Volumes over a limit aren't moved; the pod gets an `OverLimit` event and
 starts without waiting for them.
 
-The prefix of the annotation and gate and the label are configurable.
+The prefix of the annotation and gate and the label are configurable. `claimsAnnotation`
+replaces `<prefix>/claims`, e.g. with the annotation of an operator flashpin replaces.
 
 ## Labels
 
 | Where | Name | Managed by | Meaning |
 |---|---|---|---|
-| Pod | annotation `<prefix>/claims` | user | PVCs to move to flash |
+| Pod | annotation `<prefix>/claims` (`claimsAnnotation`) | user | PVCs to move to flash |
 | Pod | scheduling gate `<prefix>/prewarm` | operator | holds the pod until its volumes are on flash |
 | Pod | annotation `<prefix>/task` | operator | Quobyte tasks the pod waits for |
 | Quobyte volume | label `tier=flash` (`flashLabel`) | operator | pins the volume to flash through your policy rule |

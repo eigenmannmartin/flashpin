@@ -40,6 +40,9 @@ spec:
             - --zap-log-level={{ .Values.logLevel }}
             - --flash-label={{ .Values.flashLabel }}
             - --prefix={{ .Values.prefix }}
+{{- with .Values.claimsAnnotation }}
+            - --claims-annotation={{ . }}
+{{- end }}
             - --quobyte-driver={{ .Values.quobyteDriver }}
             - --quobyte-api={{ required "quobyte.api is required" .Values.quobyte.api }}
             - --max-wait={{ .Values.maxWait }}

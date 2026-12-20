@@ -73,11 +73,15 @@ func newClient() client.Client {
 // the scheduling gates it already has.
 type pod struct {
 	claims  string
+	key     string // annotation the claims are in, <prefix>/claims if empty
 	mounted []string
 	gates   []string
 }
 
 func (p pod) build(prefix string) *corev1.Pod {
+	if p.key == "" {
+		p.key = prefix + "/claims"
+	}
 	out := &corev1.Pod{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
 		ObjectMeta: metav1.ObjectMeta{Name: "train", Namespace: "default"},
@@ -86,7 +90,7 @@ func (p pod) build(prefix string) *corev1.Pod {
 		}},
 	}
 	if p.claims != "" {
-		out.Annotations = map[string]string{prefix + "/claims": p.claims}
+		out.Annotations = map[string]string{p.key: p.claims}
 	}
 	for _, c := range p.mounted {
 		out.Spec.Volumes = append(out.Spec.Volumes, corev1.Volume{
@@ -113,11 +117,12 @@ func TestPodGater(t *testing.T) {
 	)
 
 	tests := []struct {
-		name   string
-		prefix string
-		op     admissionv1.Operation
-		pod    pod
-		want   result
+		name       string
+		prefix     string
+		annotation string
+		op         admissionv1.Operation
+		pod        pod
+		want       result
 	}{
 		{
 			name: "no annotation",
@@ -173,6 +178,29 @@ func TestPodGater(t *testing.T) {
 			pod:    pod{claims: "dataset", mounted: []string{"dataset"}},
 			want:   result{patch: `[{"op":"add","path":"/spec/schedulingGates","value":[{"name":"example.com/prewarm"}]}]`},
 		},
+		{
+			name:       "custom annotation",
+			prefix:     "hpc.unisg.ch",
+			annotation: "hpc.unisg.ch/prewarm",
+			pod:        pod{claims: "dataset,unmounted", key: "hpc.unisg.ch/prewarm", mounted: []string{"dataset"}},
+			want: result{
+				patch:    `[{"op":"add","path":"/spec/schedulingGates","value":[{"name":"hpc.unisg.ch/prewarm"}]}]`,
+				warnings: []string{"hpc.unisg.ch/prewarm: unmounted not used as PVC volume by this pod, ignored"},
+			},
+		},
+		{
+			name:       "custom annotation named like the gate, gate present",
+			prefix:     "hpc.unisg.ch",
+			annotation: "hpc.unisg.ch/prewarm",
+			pod:        pod{claims: "dataset", key: "hpc.unisg.ch/prewarm", mounted: []string{"dataset"}, gates: []string{"hpc.unisg.ch/prewarm"}},
+			want:       result{},
+		},
+		{
+			name:       "custom annotation ignores the default one",
+			annotation: "hpc.unisg.ch/prewarm",
+			pod:        pod{claims: "dataset", mounted: []string{"dataset"}},
+			want:       result{},
+		},
 	}
 
 	for _, tt := range tests {
@@ -188,7 +216,7 @@ func TestPodGater(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			g := NewPodGater(clientgoscheme.Scheme, newClient(), tt.prefix, driver)
+			g := NewPodGater(clientgoscheme.Scheme, newClient(), tt.prefix, tt.annotation, driver)
 			req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
 				Operation: tt.op,
 				Namespace: "default",
@@ -211,7 +239,7 @@ func TestPodGater(t *testing.T) {
 }
 
 func TestPodGaterUndecodable(t *testing.T) {
-	g := NewPodGater(clientgoscheme.Scheme, newClient(), prefix, driver)
+	g := NewPodGater(clientgoscheme.Scheme, newClient(), prefix, "", driver)
 	resp := g.Handle(context.Background(), admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
 		Operation: admissionv1.Create,
 		Object:    runtime.RawExtension{Raw: []byte("{not json")},

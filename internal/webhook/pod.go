@@ -24,9 +24,13 @@ type PodGater struct {
 	decoder    admission.Decoder
 }
 
-func NewPodGater(scheme *runtime.Scheme, c client.Reader, prefix, driver string) *PodGater {
+// NewPodGater gates pods listing claims in the annotation, <prefix>/claims if empty.
+func NewPodGater(scheme *runtime.Scheme, c client.Reader, prefix, annotation, driver string) *PodGater {
+	if annotation == "" {
+		annotation = prefix + "/claims"
+	}
 	return &PodGater{
-		Annotation: prefix + "/claims",
+		Annotation: annotation,
 		Gate:       prefix + "/prewarm",
 		Driver:     driver,
 		Client:     c,
