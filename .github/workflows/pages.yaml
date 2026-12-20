@@ -8,11 +8,8 @@ on:
       - README.md
       - .github/scripts/site.py
       - .github/workflows/pages.yaml
-  # Picks up the version of a new release.
-  workflow_run:
-    workflows: [release]
-    types: [completed]
-    branches: [main]
+  # Called by release, so every release publishes its version.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
