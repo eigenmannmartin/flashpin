@@ -63,3 +63,11 @@ jobs:
           -p @semantic-release/exec@7
           -p conventional-changelog-conventionalcommits@10
           semantic-release
+
+  pages:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yaml
