@@ -323,10 +323,16 @@ func TestPendingPlacements(t *testing.T) {
 		{"task_id": "31", "task_type": "CLEANUP", "state": "QUEUED", "scope": []map[string]any{
 			{"type": "VOLUME", "subject_id": []string{"vol-d"}},
 		}},
+		{"task_id": "32", "task_type": "ENFORCE_PLACEMENT", "state": "RUNNING", "owner_type": "HEALTH_MANAGER", "scope": []map[string]any{
+			{"type": "VOLUME", "subject_id": []string{"vol-e"}},
+		}},
+		{"task_id": "33", "task_type": "ENFORCE_PLACEMENT", "state": "QUEUED", "owner_type": "USER", "scope": []map[string]any{
+			{"type": "VOLUME", "subject_id": []string{"vol-f"}},
+		}},
 	}}})
 
 	pending, err := c.PendingPlacements(context.Background())
-	if want := map[string]string{"vol-a": "29", "vol-b": "29", "vol-c": "30"}; err != nil || !reflect.DeepEqual(pending, want) {
+	if want := map[string]string{"vol-a": "29", "vol-b": "29", "vol-c": "30", "vol-f": "33"}; err != nil || !reflect.DeepEqual(pending, want) {
 		t.Errorf("PendingPlacements = %v, %v", pending, err)
 	}
 	want := roundTrip(map[string]any{"only_root_tasks": true, "task_state": []string{"QUEUED", "SCHEDULED", "RUNNING"}})
