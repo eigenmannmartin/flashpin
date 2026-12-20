@@ -1,3 +1,10 @@
+## [1.3.3](https://github.com/eigenmannmartin/flashpin/compare/v1.3.2...v1.3.3) (2026-12-20)
+
+### Bug Fixes
+
+* **operator:** ignore health manager placement tasks ([6ab5e60](https://github.com/eigenmannmartin/flashpin/commit/6ab5e60a15377314cd6d00fd17cd467796a86599ad61ce0567789501fc6ca333))
+* **release:** strip GitHub highlighting in website shell blocks ([a6fbac2](https://github.com/eigenmannmartin/flashpin/commit/a6fbac283bd87b77f9b4e2bd1982bff0a1e4c5fefabd0f62af5fdddd40aef836))
+
 ## [1.3.2](https://github.com/eigenmannmartin/flashpin/compare/v1.3.1...v1.3.2) (2026-12-17)
 
 ### Bug Fixes
