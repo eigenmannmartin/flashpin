@@ -34,7 +34,7 @@ type Client interface {
 	Task(ctx context.Context, taskID string) (TaskState, string, error)
 	// Ping makes an authenticated call without side effects.
 	Ping(ctx context.Context) error
-	// PendingPlacements maps volumes to the placement task that will move them.
+	// PendingPlacements maps volumes to the placement task a user, not Quobyte's health manager, started for them.
 	PendingPlacements(ctx context.Context) (map[string]string, error)
 	VolumeSizes(ctx context.Context, volumeUUIDs []string) (map[string]VolumeSize, error)
 	// FreeSpace returns the free bytes on the online data devices with the tag.
@@ -230,6 +230,7 @@ type task struct {
 	ID           string `json:"task_id"`
 	Type         string `json:"task_type"`
 	State        string `json:"state"`
+	OwnerType    string `json:"owner_type"`
 	ErrorMessage string `json:"error_message"`
 	ErrorDetails []struct {
 		Description string   `json:"description"`
@@ -254,7 +255,7 @@ func (c *client) PendingPlacements(ctx context.Context) (map[string]string, erro
 	}
 	pending := map[string]string{}
 	for _, t := range resp.Tasks {
-		if t.Type != "ENFORCE_PLACEMENT" {
+		if t.Type != "ENFORCE_PLACEMENT" || t.OwnerType == "HEALTH_MANAGER" {
 			continue
 		}
 		for _, s := range t.Scope {

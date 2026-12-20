@@ -115,7 +115,7 @@ def focus(code):
 def window(m):
     lang, code = m.group(1), m.group(2)
     if lang in ("shell", "bash"):
-        code = shell(code)
+        code = shell(html.escape(html.unescape(re.sub(r"<[^>]+>", "", code)), quote=False))
     elif "/claims" in code:
         code = focus(code)
     title = "shell" if lang in ("shell", "bash") else lang
