@@ -38,11 +38,19 @@ type Prewarm struct {
 	// FlashTag names the flash devices; if set, volumes are only moved if FlashReserve stays free on them.
 	FlashTag     string
 	FlashReserve int64
+	// ClaimsAnnotation lists the claims to prewarm; <prefix>/claims if empty.
+	ClaimsAnnotation string
 }
 
-func (r *Prewarm) gate() string             { return r.Prefix + "/prewarm" }
-func (r *Prewarm) claimsAnnotation() string { return r.Prefix + "/claims" }
-func (r *Prewarm) taskAnnotation() string   { return r.Prefix + "/task" }
+func (r *Prewarm) gate() string           { return r.Prefix + "/prewarm" }
+func (r *Prewarm) taskAnnotation() string { return r.Prefix + "/task" }
+
+func (r *Prewarm) claimsAnnotation() string {
+	if r.ClaimsAnnotation != "" {
+		return r.ClaimsAnnotation
+	}
+	return r.Prefix + "/claims"
+}
 
 func (r *Prewarm) SetupWithManager(mgr ctrl.Manager) error {
 	gated := predicate.NewPredicateFuncs(func(o client.Object) bool {

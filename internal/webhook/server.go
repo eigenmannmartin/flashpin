@@ -10,15 +10,16 @@ import (
 const PodPath = "/mutate-v1-pod"
 
 type Options struct {
-	Prefix        string
-	QuobyteDriver string
-	Port          int
-	CertDir       string
+	Prefix           string
+	ClaimsAnnotation string
+	QuobyteDriver    string
+	Port             int
+	CertDir          string
 }
 
 func Setup(mgr manager.Manager, o Options) (healthz.Checker, error) {
 	srv := ctrlwebhook.NewServer(ctrlwebhook.Options{Port: o.Port, CertDir: o.CertDir})
-	srv.Register(PodPath, &admission.Webhook{Handler: NewPodGater(mgr.GetScheme(), mgr.GetAPIReader(), o.Prefix, o.QuobyteDriver)})
+	srv.Register(PodPath, &admission.Webhook{Handler: NewPodGater(mgr.GetScheme(), mgr.GetAPIReader(), o.Prefix, o.ClaimsAnnotation, o.QuobyteDriver)})
 	if err := mgr.Add(srv); err != nil {
 		return nil, err
 	}

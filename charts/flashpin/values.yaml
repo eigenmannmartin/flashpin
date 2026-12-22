@@ -19,6 +19,8 @@ logLevel: info
 # Pods opt in with the annotation <prefix>/claims (comma-separated PVC names); the webhook
 # then adds the scheduling gate <prefix>/prewarm.
 prefix: eigenmannmartin.github.io
+# Annotation listing the claims instead of <prefix>/claims, e.g. that of a previous operator.
+claimsAnnotation: ""
 
 # Quobyte volume label (name=value) that pins a volume to flash. A Quobyte policy rule
 # must map this label to flash placement.

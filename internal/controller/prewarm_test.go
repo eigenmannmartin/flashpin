@@ -517,6 +517,42 @@ func TestPrewarm(t *testing.T) {
 	}
 }
 
+func TestPrewarmClaimsAnnotation(t *testing.T) {
+	const custom = "hpc.unisg.ch/prewarm"
+	for _, tt := range []struct {
+		name        string
+		annotations map[string]string
+		want        [][]string
+	}{
+		{name: "reads the configured annotation", annotations: map[string]string{custom: "dataset,models"}, want: [][]string{{"vol-dataset", "vol-models"}}},
+		{name: "ignores the default annotation", annotations: map[string]string{prefix + "/claims": "dataset"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := pod{mounted: []string{"dataset", "models"}}.build()
+			p.Annotations = tt.annotations
+			c := fake.NewClientBuilder().WithObjects(
+				p,
+				claim("dataset", "pv-dataset"),
+				claim("models", "pv-models"),
+				volume("pv-dataset", driver, "tenant|vol-dataset"),
+				volume("pv-models", driver, "tenant|vol-models"),
+			).Build()
+			q := &fakeQuobyte{labels: quobyte.Labels{}}
+			r := &Prewarm{
+				Client: c, Quobyte: q, Recorder: record.NewFakeRecorder(10),
+				Prefix: prefix, ClaimsAnnotation: custom, Driver: driver, LabelName: "tier", LabelValue: "flash",
+				MaxWait: 30 * time.Minute, Poll: time.Second,
+			}
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "train"}}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(q.started, tt.want, slices.Equal) {
+				t.Errorf("started %v, want %v", q.started, tt.want)
+			}
+		})
+	}
+}
+
 func TestPrewarmPodGone(t *testing.T) {
 	metrics.GatedPods.WithLabelValues("default", "gone").Set(1)
 	r := &Prewarm{Client: fake.NewClientBuilder().Build(), Prefix: prefix}

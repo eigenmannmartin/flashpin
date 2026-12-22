@@ -27,6 +27,7 @@
     },
     "logLevel": { "enum": ["debug", "info", "error"] },
     "prefix": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
+    "claimsAnnotation": { "type": "string", "pattern": "^(([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" },
     "flashLabel": { "type": "string", "pattern": "^[^=\\s]+=[^=\\s]+$" },
     "quobyteDriver": { "type": "string", "minLength": 1 },
     "quobyte": {
