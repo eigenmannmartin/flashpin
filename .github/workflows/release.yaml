@@ -25,6 +25,8 @@ jobs:
   release:
     needs: ci
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.semantic-release.outputs.version }}
     env:
       KO_DEFAULTBASEIMAGE: gcr.io/distroless/static:nonroot
     steps:
@@ -41,18 +43,12 @@ jobs:
         with:
           version: v0.19.1
 
-      - uses: azure/setup-helm@v5
-
       - uses: actions/setup-node@v7
         with:
           node-version: 26
 
-      - name: Log in to ghcr.io
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
       - name: semantic-release
+        id: semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >-
@@ -63,6 +59,46 @@ jobs:
           -p @semantic-release/exec@7
           -p conventional-changelog-conventionalcommits@10
           semantic-release
+
+  chart:
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      REGISTRY: oci://ghcr.io/eigenmannmartin/charts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.release.outputs.version }}
+          persist-credentials: false
+
+      - uses: azure/setup-helm@v5
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Package the chart
+        run: |
+          grep -qx "version: $VERSION" charts/flashpin/Chart.yaml
+          helm package charts/flashpin -d dist
+
+      - name: Push the chart
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          max_attempts: 5
+          retry_wait_seconds: 15
+          timeout_minutes: 5
+          retry_on: error
+          command: >-
+            helm show chart "$REGISTRY/flashpin" --version "$VERSION" > /dev/null 2>&1
+            && echo "flashpin $VERSION is already published"
+            || helm push "dist/flashpin-$VERSION.tgz" "$REGISTRY"
 
   pages:
     needs: release
