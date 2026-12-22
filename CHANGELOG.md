@@ -1,3 +1,9 @@
+## [1.4.0](https://github.com/eigenmannmartin/flashpin/compare/v1.3.3...v1.4.0) (2026-12-22)
+
+### Features
+
+* **operator:** make the claims annotation configurable ([27bfd63](https://github.com/eigenmannmartin/flashpin/commit/27bfd63451bfca1e72eb638790ea2f064fd828089db4b2101919c1fb65d3898b))
+
 ## [1.3.3](https://github.com/eigenmannmartin/flashpin/compare/v1.3.2...v1.3.3) (2026-12-20)
 
 ### Bug Fixes
