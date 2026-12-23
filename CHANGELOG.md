@@ -1,3 +1,9 @@
+## [1.5.0](https://github.com/eigenmannmartin/flashpin/compare/v1.4.0...v1.5.0) (2026-12-23)
+
+### Features
+
+* **chart:** rework the Grafana dashboard ([7d49599](https://github.com/eigenmannmartin/flashpin/commit/7d495997ad6de6f1f5a730d54d01e31a01511ffd38bcb66e7d5017bc5b7c961c))
+
 ## [1.4.0](https://github.com/eigenmannmartin/flashpin/compare/v1.3.3...v1.4.0) (2026-12-22)
 
 ### Features
